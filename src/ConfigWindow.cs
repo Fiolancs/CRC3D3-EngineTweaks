@@ -153,15 +153,14 @@ internal sealed class ConfigWindow : MonoBehaviour
         {
             Row("Draws skipped", $"{stats.HiddenDraws} of {stats.InViewDraws}");
             Row("Shadow casters switched off", stats.ShadowsOff.ToString());
-            Row("NPCs hidden", $"{stats.NpcsHidden} of {stats.Npcs}");
+            Row("Characters hidden", $"{stats.NpcsHidden} of {stats.Npcs}");
+            Row("Unseen characters kept for shadows", stats.NpcsForShadow.ToString());
         }
         hideAfter = Slider($"Hide after {hideAfter:0} unseen frames", hideAfter, 1, 60);
         minPixels = Slider($"Hide objects smaller than {minPixels:0.0} pixels", minPixels, 0, 20);
         characterRadius = Slider($"Room for character animations: {characterRadius:0.0} m", characterRadius, 1, 10);
-        bool shadows = settings.CullShadows.Value;
-        Toggle(settings.CullShadows, "Skip shadows that cannot be seen");
-        if (shadows)
-            shadowDrop = Slider($"Follow shadows {shadowDrop:0} m below an object", shadowDrop, 5, 100);
+        Toggle(settings.CullShadows, "Skip shadows of objects that cannot be seen");
+        shadowDrop = Slider($"Follow shadows {shadowDrop:0} m below an object", shadowDrop, 5, 100);
     }
 
     private void SaveSliders()

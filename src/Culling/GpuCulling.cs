@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using CRC3D_RenderOptimize.Common;
+using CrcMove;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -14,7 +15,7 @@ namespace CRC3D_RenderOptimize.Culling;
 
 internal struct CullingStats
 {
-    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, Npcs, NpcsHidden;
+    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, Npcs, NpcsHidden, NpcsForShadow, MirrorPlanes, MirrorPlanesHidden;
 }
 
 /// <summary>
@@ -33,7 +34,6 @@ internal static unsafe partial class GpuCulling
     private const int StillPerFrame = 400, HiddenPerFrame = 200, MovingPerFrame = 600; // bounds read per frame, about 1 us each
     private const int StillAfter = 60; // reads without movement
     private const int MaxHidesPerFrame = 2000;
-    private const float ScanInterval = 30f, LoadingScanInterval = 5f;
     // Since the last result. The zone around the screen that the shader watches is about 8 degrees wide.
     private const float TurnDistance = 0.3f, TurnAngle = 4f;
     private const int MaxResultAge = 8; // frames
@@ -110,13 +110,14 @@ internal static unsafe partial class GpuCulling
 
     private static World world = new();
     private static OcclusionCullingMgr manager;
-    private static float nextScan;
+    private static bool wasLoading;
     private static int scans, stillCursor, hiddenCursor, movingCursor;
     private static int mainFrame = -1, validFrom, resultFrame;
     private static DepthTests.Lights lights;
     private static Vector3 resultPosition;
     private static Quaternion resultRotation;
-    private static int npcCount;
+    // Of the last result. "For shadow": unseen, but their shadow or another view may need them.
+    private static int npcCount, npcsHidden, npcsForShadow, planeCount, planesHidden;
 
     // Since the last log line.
     private static long revealedObjects;
@@ -191,6 +192,7 @@ internal static unsafe partial class GpuCulling
         viewStates.Clear();
         shadowLights.Clear();
         validFrom = Time.frameCount + 1;
+        manager = null; // The world may be another one by the time it starts again.
         GameCulling.Release();
     }
 
@@ -286,7 +288,8 @@ internal static unsafe partial class GpuCulling
             return;
         }
         UpdateWorld();
-        if (world.Items.Length == 0)
+        // No manager: it was stopped, and the next world is still loading.
+        if (world.Items.Length == 0 || manager is null)
             return;
         GameCulling.Replace(manager);
         RefreshBounds();
@@ -334,31 +337,36 @@ internal static unsafe partial class GpuCulling
 
     // ---- Finding the background objects ----
 
+    // Only when a world was loaded and after pauses. What the game adds in between is always drawn.
     private static void UpdateWorld()
     {
-        OcclusionCullingMgr current = OcclusionCullingMgr.Instance;
-        if (ReferenceEquals(current, manager) && Time.unscaledTime < nextScan)
-            return;
-        GameObject root = GameCulling.WorldRoot(current);
-        if (root == null)
+        if (MoveManager.Instance != null && MoveManager.Instance.IsLoading)
         {
-            manager = null;
-            nextScan = Time.unscaledTime + 1f;
-            if (world.Items.Length > 0)
-                Stop();
-            world = new World();
-            known.Clear();
-            moving.Clear();
+            // The world loads in pieces, and one scan at the end finds them all.
+            wasLoading = true;
             return;
         }
-        manager = current;
-        nextScan = Time.unscaledTime + ScanInterval;
-        // The world loads in pieces: look again soon as long as there is something new.
-        if (Scan(root))
-            nextScan = Time.unscaledTime + LoadingScanInterval;
+        OcclusionCullingMgr current = OcclusionCullingMgr.Instance;
+        if (!wasLoading && current != null && ReferenceEquals(current, manager))
+            return;
+        wasLoading = false;
+        GameObject root = GameCulling.WorldRoot(current);
+        if (root != null)
+        {
+            manager = current;
+            Scan(root);
+            return;
+        }
+        manager = null;
+        if (world.Items.Length == 0)
+            return;
+        Stop();
+        world = new World();
+        known.Clear();
+        moving.Clear();
     }
 
-    private static bool Scan(GameObject root)
+    private static void Scan(GameObject root)
     {
         Stopwatch timer = Stopwatch.StartNew();
         root.GetComponentsInChildren(true, found);
@@ -399,7 +407,7 @@ internal static unsafe partial class GpuCulling
             known.Remove(pair.Key);
         }
         if (added == 0 && changed == 0 && gone.Length == 0)
-            return false;
+            return;
 
         Candidate[] items = list.ToArray();
         World next = new()
@@ -431,7 +439,6 @@ internal static unsafe partial class GpuCulling
         }
         stillCursor = hiddenCursor = movingCursor = 0;
         Feature.Log.LogInfo($"GPU culling: {items.Length} background objects (+{added}, -{gone.Length}, {changed} changed, {items.Count(item => item.Mover)} that can move), scan took {timer.Elapsed.TotalMilliseconds:0} ms");
-        return added + changed > 0;
     }
 
     /// <summary>Reads what can change later on. Returns whether it did.</summary>
@@ -716,13 +723,30 @@ internal static unsafe partial class GpuCulling
 
         int next = start + items.Length;
         hiddenNpcs.Clear();
-        npcCount = request.Npcs.Count;
+        npcCount = npcsHidden = npcsForShadow = planeCount = planesHidden = 0;
         foreach ((int slot, Bounds bounds, bool isPlane) in request.Npcs)
         {
             int result = (int)results[next++];
             int self = result & 3, shadow = result >> 2 & 3;
-            bool hide = isPlane ? self is not (OnScreen or NearScreen)
-                : StateFor(self, shadow, casts: true) == Off && !IsInOtherView(bounds.center, bounds.extents.x);
+            bool hide = self is not (OnScreen or NearScreen);
+            if (isPlane)
+            {
+                planeCount++;
+                if (hide)
+                    planesHidden++;
+            }
+            else
+            {
+                npcCount++;
+                // The game can only hide a character together with its shadow, so this does not depend on CullShadows.
+                if (hide && (shadow is OnScreen or NearScreen || IsInOtherView(bounds.center, bounds.extents.x)))
+                {
+                    hide = false;
+                    npcsForShadow++;
+                }
+                if (hide)
+                    npcsHidden++;
+            }
             if (hide)
                 hiddenNpcs.Add(slot);
         }
@@ -809,6 +833,7 @@ internal static unsafe partial class GpuCulling
             SetState(hidden[^1], Visible);
         Array.Clear(world.Votes, 0, world.Votes.Length);
         hiddenNpcs.Clear();
+        npcsHidden = npcsForShadow = planesHidden = 0;
         GameCulling.SetHiddenNpcs(hiddenNpcs);
     }
 
@@ -822,7 +847,10 @@ internal static unsafe partial class GpuCulling
             Objects = world.Items.Length,
             Moving = moving.Count,
             Npcs = npcCount,
-            NpcsHidden = hiddenNpcs.Count,
+            NpcsHidden = npcsHidden,
+            NpcsForShadow = npcsForShadow,
+            MirrorPlanes = planeCount,
+            MirrorPlanesHidden = planesHidden,
         };
         for (int i = 0; i < world.Items.Length; i++)
         {
@@ -847,7 +875,8 @@ internal static unsafe partial class GpuCulling
     {
         CullingStats stats = GetStats();
         string text = $"hidden {stats.HiddenDraws} of {stats.InViewDraws} background draws in view ({stats.Hidden}/{stats.InView} objects), " +
-            $"{stats.ShadowsOff} shadow casters off, NPCs hidden {stats.NpcsHidden}/{stats.Npcs}, {stats.Objects} objects, {stats.Moving} moving, " +
+            $"{stats.ShadowsOff} shadow casters off, characters hidden {stats.NpcsHidden}/{stats.Npcs} ({stats.NpcsForShadow} unseen kept for their shadow or another view), " +
+            $"mirrors hidden {stats.MirrorPlanesHidden}/{stats.MirrorPlanes}, {stats.Objects} objects, {stats.Moving} moving, " +
             $"hidden +{hides}, shown +{shows} ({late} late on screen, {turned} in time after a turn), {unanswered} times without results, " +
             $"{(float)revealedObjects / perFrame:0} objects/frame back for other views, CPU {cpuMs / perFrame:0.00} ms/frame{DescribeViewsAndReset(perFrame)}";
         ResetCounts();

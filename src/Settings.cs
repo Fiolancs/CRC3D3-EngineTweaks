@@ -24,7 +24,7 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<bool> CullMirrors = config.Bind("Culling", "Mirrors", true,
         "Also hide in each mirror what cannot be seen there. Off: mirrors draw everything in their view.");
     public readonly ConfigEntry<bool> CullShadows = config.Bind("Culling", "Shadows", true,
-        "Also skip the shadow of a hidden object when nothing it could fall on is visible.");
+        "Also skip the shadow of a hidden object when nothing it could fall on is visible. Characters always work this way.");
 
     public readonly ConfigEntry<float> ShadowDrop = config.Bind("Culling", "ShadowDrop", 30f, new ConfigDescription(
         "Metres below an object that its shadow is followed. Lower hides more shadow casters, but high objects lose shadows on the ground.",
