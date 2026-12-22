@@ -7,7 +7,7 @@
     <GameDir Condition="'$(GameDir)' == ''">E:\Games\KISS\CRC 3D 3</GameDir>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Mirror\MirrorMath.cs" />
+    <Compile Include="..\src\Mirrors\MirrorMath.cs" />
     <Compile Include="..\src\Common\ViewMath.cs" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(GameDir)\CRC 3D 3_Data\Managed\UnityEngine.CoreModule.dll" />
   </ItemGroup>

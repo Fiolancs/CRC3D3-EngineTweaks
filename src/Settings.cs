@@ -44,6 +44,10 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<float> MirrorMinPixels = config.Bind("Mirrors", "MinArea", 100f, new ConfigDescription(
         "Mirrors of which fewer pixels than this can be seen look switched off, also those in mirrors.", new AcceptableValueRange<float>(0f, 2000f)));
 
+    public readonly ConfigEntry<int> Reflectivity = config.Bind("Mirrors", "Reflectivity", 90, new ConfigDescription(
+        "Percent of the light that a mirror reflects when you look straight at it. The shallower the angle, the closer to 100. " +
+        "Mirrors in mirrors get darker with each one. 100: as in the game.", new AcceptableValueRange<int>(50, 100)));
+
     public readonly ConfigEntry<KeyboardShortcut> WindowKey = config.Bind("Window", "Key", new KeyboardShortcut(KeyCode.F9),
         "Opens and closes the settings window.");
     public readonly ConfigEntry<bool> LogStats = config.Bind("Debug", "LogStats", true,
@@ -62,5 +66,6 @@ internal sealed class Settings(ConfigFile config)
         MirrorViews.LimitOverride = MirrorLimit.Value;
         MirrorViews.LeastDistance = MirrorDistance.Value;
         MirrorViews.MinPixels = MirrorMinPixels.Value;
+        StencilMirror.Reflectivity = Reflectivity.Value / 100f;
     }
 }

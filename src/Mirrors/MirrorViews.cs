@@ -18,7 +18,7 @@ namespace CRC3D_RenderOptimize.Mirrors;
 /// limit, or below the minimum size on screen, a mirror looks switched off. Which mirrors are hidden behind something comes
 /// from our own depth tests, whoever does the culling.
 ///
-/// That is for textures. The main camera's mirrors need none, see Mirrors. This class also decides which
+/// That is for textures. The main camera's mirrors need none, see StencilMirror. This class also decides which
 /// mirrors are on, and knows how to look through one.
 /// </summary>
 internal static class MirrorViews
@@ -534,7 +534,7 @@ internal static class MirrorViews
         }
     }
 
-    /// <summary>A camera for what is seen through a mirror. One for each depth, from 2, and below 0 for Mirrors.</summary>
+    /// <summary>A camera for what is seen through a mirror. One for each depth, from 2, and below 0 for StencilMirror.</summary>
     public static Camera SetUpCamera(int id, Mirror_2DandOculus mirror, in MirrorView view, Camera screen)
     {
         Camera camera = CameraFor(id);

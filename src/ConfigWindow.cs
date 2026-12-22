@@ -15,7 +15,7 @@ internal sealed class ConfigWindow : MonoBehaviour
     private Settings settings;
     private Rect area = new(20, 20, 400, 0);
     private CullingStats stats;
-    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth, mirrorMinPixels, mirrorLimit, mirrorDistance;
+    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth, mirrorMinPixels, mirrorLimit, mirrorDistance, reflectivity;
     private bool freedCursor, cursorWasVisible, wasOn, tuning, shrink;
 
     public static ConfigWindow Create(GameObject owner, Settings settings)
@@ -40,6 +40,7 @@ internal sealed class ConfigWindow : MonoBehaviour
         mirrorDepth = settings.MirrorDepth.Value;
         mirrorLimit = settings.MirrorLimit.Value;
         mirrorDistance = settings.MirrorDistance.Value;
+        reflectivity = settings.Reflectivity.Value;
         mirrorMinPixels = settings.MirrorMinPixels.Value;
     }
 
@@ -137,6 +138,7 @@ internal sealed class ConfigWindow : MonoBehaviour
             mirrorLimit = Slider(limit == 0 ? $"Mirrors at once: {MirrorViews.GameLimit}, as in the game" : $"Mirrors at once: {limit}", mirrorLimit, 0, 8);
             mirrorDepth = Slider($"Mirrors in mirrors: {mirrorDepth:0} deep", mirrorDepth, 1, 32);
             mirrorDistance = Slider(distance == 0 ? "Distance: as in the game" : $"Distance: at least {distance} m", mirrorDistance, 0, 1000);
+            reflectivity = Slider($"Reflectivity: {reflectivity:0} % when seen straight on", reflectivity, 50, 100);
             if (tune)
                 mirrorMinPixels = Slider($"Skip mirrors with fewer than {mirrorMinPixels:0} visible pixels", mirrorMinPixels, 0, 2000);
         }
@@ -177,6 +179,8 @@ internal sealed class ConfigWindow : MonoBehaviour
                 settings.MirrorLimit.Value = Mathf.RoundToInt(mirrorLimit);
             if (Mathf.RoundToInt(mirrorDepth) != settings.MirrorDepth.Value)
                 settings.MirrorDepth.Value = Mathf.RoundToInt(mirrorDepth);
+            if (Mathf.RoundToInt(reflectivity) != settings.Reflectivity.Value)
+                settings.Reflectivity.Value = Mathf.RoundToInt(reflectivity);
             if (InTens(mirrorDistance) != InTens(settings.MirrorDistance.Value))
                 settings.MirrorDistance.Value = InTens(mirrorDistance);
             if (Mathf.RoundToInt(mirrorMinPixels) != Mathf.RoundToInt(settings.MirrorMinPixels.Value))

@@ -24,17 +24,33 @@ static ComPtr<ID3DBlob> Compile(const std::string& source, const char* target)
     return code;
 }
 
-// Mirrors in mirrors, drawn in the order of Mirrors.cs. Every view is also drawn alone, and what the image should
+// Mirrors in mirrors, drawn in the order of StencilMirror.cs. Every view is also drawn alone, and what the image should
 // be is put together from those, sample by sample.
 using EventFunction = void(__stdcall*)(int);
-using DrawFunction = int (*)(const float*, const float*, int, int, long long, void*);
+using DrawFunction = int (*)(const float*, const float*, int, int, long long, void*, const float*, float);
 struct Quad { float p[4][4]; uint32_t color; };
 struct View { int depth = 0; uint32_t sky = 0; bool black = false; Quad mirror{}; int area[4]{}; std::vector<Quad> objects, late; std::vector<int> children; };
+
+// The share of the light that a mirror reflects at a pixel, only from its direction and the pixel. The eye is at 0.
+float Reflected(const float (*p)[4], const float* M, float x, float y, float r)
+{
+    const float a[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b[3] = {p[3][0] - p[0][0], p[3][1] - p[0][1], p[3][2] - p[0][2]};
+    const float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}, d[3] = {x / M[0], y / M[5], -1};
+    const float facing = std::abs(n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / std::sqrt((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+    return r + (1 - r) * std::pow(1 - facing, 5.f);
+}
+void Rays(const float (*p)[4], float (*rays)[4])
+{
+    const float a[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b[3] = {p[3][0] - p[0][0], p[3][1] - p[0][1], p[3][2] - p[0][2]};
+    const float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    const float height = std::abs(n[0] * p[0][0] + n[1] * p[0][1] + n[2] * p[0][2]) / std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (int i = 0; i < 4; i++) { for (int k = 0; k < 3; k++) rays[i][k] = p[i][k]; rays[i][3] = height; }
+}
 
 struct NestedTest
 {
     ID3D11Device* dev; ID3D11DeviceContext* ctx; EventFunction event; DrawFunction draw; bool same;
-    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11Buffer> cb; ComPtr<ID3D11RasterizerState> rs; ComPtr<ID3D11DepthStencilState> normal, masked; int levels = 1; bool limit = false;
+    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11Buffer> cb; ComPtr<ID3D11RasterizerState> rs; ComPtr<ID3D11DepthStencilState> normal, masked; int levels = 1; bool limit = false; float reflectivity = 1;
     struct Constants { float m[16], p[4][4], color[4]; };
     float M[16]{}; UINT W = 640, H = 360, samples = 1; std::vector<View> views; std::mt19937 rng{7};
     enum { Mark, Clear, Restore, Paint, Count };
@@ -52,7 +68,7 @@ struct NestedTest
     {
         float clip[4][4], k[4]; Unpack(color, k); k[3] = color != 0;
         for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int j = 0; j < 4; j++) clip[i][row] += M[row * 4 + j] * q.p[i][j]; }
-        event(draw(clip[0], k, step, depth, 0, nullptr));
+        float rays[4][4]; Rays(q.p, rays); event(draw(clip[0], k, step, depth, 0, nullptr, rays[0], step == Restore ? reflectivity : 1));
     }
     // No stencil test and the same depth in all views, like Unity's. Only pushed back.
     void DrawSky(const View& view)
@@ -104,7 +120,7 @@ struct NestedTest
             Step(child.mirror, Clear, child.depth); DrawContents(child); Step(child.mirror, Restore, child.depth);
         }
     }
-    std::vector<float> Read(ID3D11Texture2D* color, ID3D11Texture2D* depth)
+    std::vector<float> Read(ID3D11Texture2D* color, ID3D11Texture2D* depth, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM)
     {
         const std::string ms = samples > 1 ? "Texture2DMS<" : "Texture2D<", at = samples > 1 ? "int2(i.x/4,i.y),i.x%4" : "int3(i.xy,0)";
         auto code = Compile(ms + "float4> c:register(t0);" + ms + "float> d:register(t1);" + ms + "uint2> s:register(t2);RWStructuredBuffer<float4> o:register(u0);[numthreads(8,8,1)]void main(uint3 i:SV_DispatchThreadID){uint w=" + std::to_string(W * samples) + ";if(i.x<w&&i.y<" + std::to_string(H) + "){float3 k=c.Load(" + at + ").rgb*255+.5;o[i.y*w+i.x]=float4(floor(k.r)*65536+floor(k.g)*256+floor(k.b),d.Load(" + at + ").x,s.Load(" + at + ").y,0);}}", "cs_5_0");
@@ -112,7 +128,7 @@ struct NestedTest
         const UINT count = W * samples * H; CD3D11_BUFFER_DESC od(count * 16, D3D11_BIND_UNORDERED_ACCESS, D3D11_USAGE_DEFAULT, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16), sd(count * 16, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
         ComPtr<ID3D11Buffer> out, stage; dev->CreateBuffer(&od, nullptr, &out); dev->CreateBuffer(&sd, nullptr, &stage); ComPtr<ID3D11UnorderedAccessView> uav; dev->CreateUnorderedAccessView(out.Get(), nullptr, &uav);
         const auto dim = samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D; ComPtr<ID3D11ShaderResourceView> v[3];
-        CD3D11_SHADER_RESOURCE_VIEW_DESC a(dim, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 1), b(dim, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 0, 1), e(dim, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 0, 1);
+        CD3D11_SHADER_RESOURCE_VIEW_DESC a(dim, format, 0, 1), b(dim, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 0, 1), e(dim, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 0, 1);
         dev->CreateShaderResourceView(color, &a, &v[0]); dev->CreateShaderResourceView(depth, &b, &v[1]); dev->CreateShaderResourceView(depth, &e, &v[2]);
         ctx->OMSetRenderTargets(0, nullptr, nullptr); ID3D11ShaderResourceView* srvs[3] = {v[0].Get(), v[1].Get(), v[2].Get()}; ctx->CSSetShader(shader.Get(), nullptr, 0); ctx->CSSetShaderResources(0, 3, srvs); ctx->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr); ctx->Dispatch((W * samples + 7) / 8, (H + 7) / 8, 1); ctx->ClearState();
         ctx->CopyResource(stage.Get(), out.Get()); D3D11_MAPPED_SUBRESOURCE m; ctx->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &m); std::vector<float> r((float*)m.pData, (float*)m.pData + count * 4); ctx->Unmap(stage.Get(), 0); return r;
@@ -121,7 +137,7 @@ struct NestedTest
     void Run()
     {
         const float n = .1f, f = 1000, t = 1 / std::tan(.5f); M[0] = t * H / W; M[5] = -t; M[10] = n / (f - n); M[11] = f * n / (f - n); M[14] = -1;
-        long total = 0, wrong = 0, depthOff = 0, stencilLeft = 0, byDepth[8]{};
+        long total = 0, wrong = 0, depthOff = 0, stencilLeft = 0, darkOff = 0, plainOff = 0, plainOffMs = 0, byDepth[8]{};
         for (int run = 0; run < 40; run++)
         {
             samples = (run % 2) ? 4 : 1; limit = run % 4 < 2; levels = (run % 3) ? 1 : 8; // also as far back as 32 deep
@@ -154,29 +170,41 @@ struct NestedTest
                 for (auto& q : view.late) Draw(q, normal.Get());
                 layers.push_back(Read(image.Get(), depth.Get()));
             }
-            begin();
             const View& main = views[0];
-            for (auto& q : main.objects) Draw(q, normal.Get());
-            for (int c : main.children) if (views[c].black) Draw(Switched(views[c]), normal.Get());
-            DrawSky(main);
-            DrawChildren(main);
-            for (auto& q : main.late) Draw(q, normal.Get());
-            const auto result = Read(image.Get(), depth.Get());
+            DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            auto compose = [&](float r)
+            {
+                reflectivity = r;
+                begin();
+                for (auto& q : main.objects) Draw(q, normal.Get());
+                for (int c : main.children) if (views[c].black) Draw(Switched(views[c]), normal.Get());
+                DrawSky(main);
+                DrawChildren(main);
+                for (auto& q : main.late) Draw(q, normal.Get());
+                return Read(image.Get(), depth.Get(), format);
+            };
+            const auto result = compose(1), plain = compose(.7f);
+            // Again in the game's format.
+            cdsc.Format = DXGI_FORMAT_R11G11B10_FLOAT; image.Reset(); rtv.Reset(); dev->CreateTexture2D(&cdsc, nullptr, &image); dev->CreateRenderTargetView(image.Get(), nullptr, &rtv);
+            format = cdsc.Format; const auto darker = compose(.7f); format = DXGI_FORMAT_R8G8B8A8_UNORM;
             for (size_t i = 0; i < result.size(); i += 4)
             {
-                int v = 0; uint32_t c = 0;
+                int v = 0; uint32_t c = 0; float share = 1; const size_t at = i / 4; const float x = ((at % (W * samples)) / samples + .5f) / W * 2 - 1, y = 1 - (at / (W * samples) + .5f) / H * 2;
                 for (bool deeper = true; deeper;)
                 {
                     deeper = false; c = (uint32_t)layers[v][i];
-                    for (int child : views[v].children) if (!views[child].black && c == views[child].mirror.color) { v = child; deeper = true; break; }
+                    for (int child : views[v].children) if (!views[child].black && c == views[child].mirror.color) { v = child; deeper = true; share *= Reflected(views[v].mirror.p, M, x, y, .7f); break; }
                 }
+                // Its colors have 6 bits, or 5 for blue, and are rounded once for each mirror.
+                auto differs = [&](uint32_t is, float rounding) { for (int shift = 0; shift < 24; shift += 8) { const float should = float(c >> shift & 255) * share; if (std::abs(float(is >> shift & 255) - should) > 1 + views[v].depth * (1 + should * rounding)) return true; } return false; };
+                darkOff += differs((uint32_t)darker[i], 1 / 32.f); (samples > 1 ? plainOffMs : plainOff) += differs((uint32_t)plain[i], 0);
                 total++; byDepth[views[v].depth]++; wrong += (uint32_t)result[i] != c; stencilLeft += result[i + 2] != 0;
                 depthOff += std::abs(result[i + 1] - layers[0][i + 1]) > 2e-3f * layers[0][i + 1] + 2e-6f;
             }
         }
-        printf("nested: %ld samples, %ld / %ld / %ld / %ld / %ld from 0 to 4 mirrors deep | wrong %ld, depth off %ld, stencil left %ld\n", total, byDepth[0], byDepth[1], byDepth[2], byDepth[3], byDepth[4], wrong, depthOff, stencilLeft);
+        printf("nested: %ld samples, %ld / %ld / %ld / %ld / %ld from 0 to 4 mirrors deep | wrong %ld, darker off %ld (8 bit %ld, with MSAA %ld), depth off %ld, stencil left %ld\n", total, byDepth[0], byDepth[1], byDepth[2], byDepth[3], byDepth[4], wrong, darkOff, plainOff, plainOffMs, depthOff, stencilLeft);
         // Where two surfaces cross, either may win.
-        Expect(wrong < total / 2000 && depthOff < total / 2000 && !stencilLeft && byDepth[4] > 10000, "nested");
+        Expect(wrong < total / 2000 && darkOff < total / 2000 && plainOff < total / 2000 && depthOff < total / 2000 && !stencilLeft && byDepth[4] > 10000, "nested");
     }
 };
 
@@ -186,7 +214,7 @@ int main(int count_, char**)
     auto lib = LoadLibraryA("CRC3D_Culling.dll"); if (!lib) { puts("no dll"); return 1; }
     auto event = (void(__stdcall*)(int))((void* (*)())GetProcAddress(lib, "MirrorGetRenderEvent"))();
     auto create = (int (*)(ID3D11Resource*))GetProcAddress(lib, "MirrorCreate");
-    auto draw = (int (*)(const float*, const float*, int, int, long long, void*))GetProcAddress(lib, "MirrorDraw");
+    auto draw = (DrawFunction)GetProcAddress(lib, "MirrorDraw");
     auto makeTint = (ID3D11ShaderResourceView * (*)(ID3D11Resource*)) GetProcAddress(lib, "MirrorCreateTint");
     auto freeTint = (void (*)(ID3D11ShaderResourceView*))GetProcAddress(lib, "MirrorReleaseTint");
     auto error = (int (*)())GetProcAddress(lib, "MirrorTakeError");
@@ -220,6 +248,7 @@ int main(int count_, char**)
         ComPtr<ID3D11RenderTargetView> rtv; ComPtr<ID3D11DepthStencilView> dsv; dev->CreateRenderTargetView(color.Get(), nullptr, &rtv);
         CD3D11_DEPTH_STENCIL_VIEW_DESC dv(samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D, DXGI_FORMAT_D32_FLOAT_S8X24_UINT); dev->CreateDepthStencilView(depth.Get(), &dv, &dsv);
         Expect(create(color.Get()) == 1, "create");
+        const float reflectivity = run % 4 == 3 ? .6f : 1; // with a tint
         const bool tint = run % 4 >= 2; ID3D11ShaderResourceView* tintView = nullptr;
         if (tint)
         {
@@ -258,7 +287,7 @@ int main(int count_, char**)
         ctx->CopyResource(color0.Get(), color.Get()); ctx->CopyResource(depth0.Get(), depth.Get());
         ctx->ClearRenderTargetView(rtv.Get(), black); ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0, base); scene(false);
 
-        auto step = [&](const float (*q)[4], int s, const float* c, int d = 1, void* view = nullptr, long long key = 0) { float clip[4][4]; for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int k = 0; k < 4; k++) clip[i][row] += M[row * 4 + k] * q[i][k]; } event(draw(clip[0], c, s, d, key, view)); };
+        auto step = [&](const float (*q)[4], int s, const float* c, int d = 1, void* view = nullptr, long long key = 0) { float clip[4][4], rays[4][4]; Rays(q, rays); for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int k = 0; k < 4; k++) clip[i][row] += M[row * 4 + k] * q[i][k]; } event(draw(clip[0], c, s, d, key, view, rays[0], s == Restore ? reflectivity : 1)); };
         const float fill[4] = {1, 1, 0, 1}, blue[4] = {0, 0, 1, 1};
         event(10000);
         step(mirror, Count, fill, 0, nullptr, 1000 + run); step(mirror, Mark, black, 1, nullptr, run + 1); step(mirror, Clear, fill);
@@ -299,8 +328,8 @@ int main(int count_, char**)
                 const float wx = x * w * W / (t * H), wy = -y * w / t, dx = mirror[1][0] - mirror[0][0], dz = mirror[1][2] - mirror[0][2];
                 const float u = ((wx - mirror[0][0]) * dx + (-w - mirror[0][2]) * dz) / (dx * dx + dz * dz), v = (wy - mirror[0][1]) / (mirror[3][1] - mirror[0][1]);
                 const float a = std::clamp(u * 2 - .5f, 0.f, 1.f), b = std::clamp(v * 2 - .5f, 0.f, 1.f), k0 = (1 - a) * (1 - b), k1 = a * (1 - b), k2 = (1 - a) * b, k3 = a * b;
-                const float by[3] = {.5f * k0 + k1 + .25f * k2 + k3, k0 + .5f * k1 + .25f * k2 + k3, k0 + k1 + .25f * k2 + .5f * k3}; const float got[3] = {float(is >> 16 & 255), float(is >> 8 & 255), float(is & 255)};
-                bool ok = false; for (const uint32_t c : {0xFF0000u, 0xFFFF00u, 0x0000FFu, 0x00FFFFu}) { bool all = true; for (int k = 0; k < 3; k++) all &= std::abs(got[k] - float(c >> (16 - 8 * k) & 255) * by[k]) <= 12; ok |= all; }
+                const float by[3] = {.5f * k0 + k1 + .25f * k2 + k3, k0 + .5f * k1 + .25f * k2 + k3, k0 + k1 + .25f * k2 + .5f * k3}; const float share = Reflected(mirror, M, x, y, reflectivity); const float got[3] = {float(is >> 16 & 255), float(is >> 8 & 255), float(is & 255)};
+                bool ok = false; for (const uint32_t c : {0xFF0000u, 0xFFFF00u, 0x0000FFu, 0x00FFFFu}) { bool all = true; for (int k = 0; k < 3; k++) all &= std::abs(got[k] - float(c >> (16 - 8 * k) & 255) * by[k] * share) <= 12; ok |= all; }
                 (format == DXGI_FORMAT_R11G11B10_FLOAT ? tintOffHdr : tintOff) += !ok; depthOff += std::abs(after[i + 1] - before[i + 1]) > 1e-5f * std::max(before[i + 1], 1e-3f) + 2e-6f;
             }
             else if (was == 0x00FF00) { marked++; if (is == 0xFF0000) reds++; else if (is == 0xFFFF00) fills++; else if (is == 0x0000FF) blues++; else if (is == 0x00FFFF && sky) skies++; else wrong++; depthOff += std::abs(after[i + 1] - before[i + 1]) > 1e-5f * std::max(before[i + 1], 1e-3f) + 2e-6f; }

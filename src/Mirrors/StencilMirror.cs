@@ -21,7 +21,8 @@ namespace CRC3D_RenderOptimize.Mirrors;
 /// before the first is drawn, so that they can share one list of lights.
 ///
 /// The mirror's surface can have a texture of its own that tints the reflection. The game's shader draws it flat into
-/// a small texture, and the last step multiplies by that.
+/// a small texture, and the last step multiplies by that. It also darkens the reflection where one looks straight at the
+/// mirror, because real ones reflect less there. In mirrors in mirrors that adds up.
 ///
 /// All views use the main camera's shadow maps: they are still bound, so there is nothing to do for them here.
 /// </summary>
@@ -42,7 +43,7 @@ internal static unsafe class StencilMirror
     private delegate int CreateFunction(IntPtr texture);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DrawFunction(Vector4* corners, Color* color, Step step, int depth, long key, IntPtr tint);
+    private delegate int DrawFunction(Vector4* corners, Color* color, Step step, int depth, long key, IntPtr tint, Vector4* rays, float reflectivity);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr CreateTintFunction(IntPtr texture);
@@ -98,6 +99,8 @@ internal static unsafe class StencilMirror
 
     /// <summary>GPU time of all mirrors in a frame, whichever way they are rendered.</summary>
     public static float GpuMs { get; private set; }
+    /// <summary>The share of the light that a mirror reflects straight on. 1: all of it, at every angle.</summary>
+    public static float Reflectivity = 1;
     public static bool Active => installed && !failed;
 
     /// <summary>If this is not possible, all mirrors use textures.</summary>
@@ -430,7 +433,7 @@ internal static unsafe class StencilMirror
             DrawQuad(commands, view.cameraData, mirror.Corners, Step.Clear, mirror.Depth, background);
             DrawContents(context, commands, mirror);
             tinted.TryGetValue(mirror.Mirror, out IntPtr tint);
-            DrawQuad(commands, view.cameraData, mirror.Corners, Step.Restore, mirror.Depth, default, tint: tint);
+            DrawQuad(commands, view.cameraData, mirror.Corners, Step.Restore, mirror.Depth, default, tint: tint, reflectivity: Reflectivity);
         }
     }
 
@@ -519,14 +522,23 @@ internal static unsafe class StencilMirror
         context.DrawRenderers(node.Data.cullResults, ref settings, ref filter, ref onlyMarked);
     }
 
-    private static void DrawQuad(CommandBuffer commands, in CameraData cameraData, Vector3[] quad, Step step, int depth, Color color, long key = 0, IntPtr tint = default)
+    private static void DrawQuad(CommandBuffer commands, in CameraData cameraData, Vector3[] quad, Step step, int depth, Color color, long key = 0, IntPtr tint = default, float reflectivity = 1)
     {
         CameraData copy = cameraData;
         Matrix4x4 matrix = copy.GetGPUProjectionMatrix() * copy.GetViewMatrix();
         Vector4* points = stackalloc Vector4[4];
         for (int i = 0; i < 4; i++)
             points[i] = matrix * new Vector4(quad[i].x, quad[i].y, quad[i].z, 1);
-        commands.IssuePluginEvent(renderEvent, draw(points, &color, step, depth, key, tint));
+        // From the eye of this view: seen in a mirror, that is the reflected one.
+        Vector3 eye = cameraData.worldSpaceCameraPos;
+        float height = Math.Abs(Vector3.Dot(Vector3.Cross(quad[1] - quad[0], quad[3] - quad[0]).normalized, quad[0] - eye));
+        Vector4* rays = stackalloc Vector4[4];
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 ray = quad[i] - eye;
+            rays[i] = new Vector4(ray.x, ray.y, ray.z, height);
+        }
+        commands.IssuePluginEvent(renderEvent, draw(points, &color, step, depth, key, tint, rays, reflectivity));
     }
 
     // Unity draws into textures upside down, so rows count from the bottom of the screen, as in a window. Should it ever

@@ -12,7 +12,7 @@
 #include <vector>
 #include "mirror_vertex.h"
 #include "mirror_pixel.h"
-#include "mirror_tint.h"
+#include "mirror_surface.h"
 
 using Microsoft::WRL::ComPtr;
 #define EXPORT extern "C" __declspec(dllexport)
@@ -23,20 +23,20 @@ constexpr int RingSize = 4096, BeginTimeEvent = 10000, EndTimeEvent = 10001;
 
 // Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
 // whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
-constexpr UINT8 ValueOf(int depth) { return UINT8(depth == 0 ? 0 : 0x7F + depth); } // same as in Mirrors.cs
+constexpr UINT8 ValueOf(int depth) { return UINT8(depth == 0 ? 0 : 0x7F + depth); } // same as in StencilMirror.cs
 
-// Same as in Mirrors.cs. The first three are for a mirror with its own depth, the others for the view it is in.
+// Same as in StencilMirror.cs. The first three are for a mirror with its own depth, the others for the view it is in.
 enum Step
 {
     Mark,      // where the mirror's surface is the nearest thing: from the value of the view it is in to its own
     Clear,     // marked: color, if it is not transparent, and depth to the far plane
-    Restore,   // marked: depth of the mirror's surface and its tint, if any, and the value goes back
+    Restore,   // marked: depth of the mirror's surface, what it does to the reflection, and the value goes back
     Paint,     // depth of a surface, and color, if it is not transparent
     Count,     // changes nothing, only for the number of visible pixels
     StepCount
 };
 
-struct Constants { float corners[4][4], color[4]; };
+struct Constants { float corners[4][4], color[4], rays[4][4], reflectivity; BOOL hasTint; float unused[2]; };
 struct Command { Constants values; int step, depth; INT64 key; ComPtr<ID3D11ShaderResourceView> tint; };
 Command ring[RingSize]; // far more than two frames need
 int nextCommand;
@@ -66,7 +66,7 @@ std::atomic<float> gpuMs{0};
 
 ComPtr<ID3D11Device> device;
 ComPtr<ID3D11VertexShader> vertexShader;
-ComPtr<ID3D11PixelShader> pixelShader, tintShader;
+ComPtr<ID3D11PixelShader> pixelShader, surfaceShader;
 ComPtr<ID3D11SamplerState> sampler;
 ComPtr<ID3D11Buffer> constants;
 ComPtr<ID3D11RasterizerState> plain, inFront;
@@ -88,7 +88,7 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
     openTimer = nullptr;
     TRY(device->CreateVertexShader(g_mirror_vertex, sizeof g_mirror_vertex, nullptr, &vertexShader));
     TRY(device->CreatePixelShader(g_mirror_pixel, sizeof g_mirror_pixel, nullptr, &pixelShader));
-    TRY(device->CreatePixelShader(g_mirror_tint, sizeof g_mirror_tint, nullptr, &tintShader));
+    TRY(device->CreatePixelShader(g_mirror_surface, sizeof g_mirror_surface, nullptr, &surfaceShader));
     CD3D11_SAMPLER_DESC samplerDesc(D3D11_DEFAULT); // clamps, for samples just outside of the rectangle
     samplerDesc.Filter = D3D11_FILTER_ANISOTROPIC;
     samplerDesc.MaxAnisotropy = 8;
@@ -240,8 +240,9 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     context->HSSetShader(nullptr, nullptr, 0);
     context->DSSetShader(nullptr, nullptr, 0);
     context->GSSetShader(nullptr, nullptr, 0);
-    context->PSSetShader(command.tint ? tintShader.Get() : pixelShader.Get(), nullptr, 0);
-    if (command.tint)
+    const bool changes = command.tint || command.values.reflectivity < 1; // the reflection
+    context->PSSetShader(changes ? surfaceShader.Get() : pixelShader.Get(), nullptr, 0);
+    if (changes)
     {
         context->PSSetShaderResources(0, 1, command.tint.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
@@ -254,7 +255,7 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     context->RSSetViewports(1, &viewport);
     const auto step = command.step;
     context->RSSetState(step == Count ? inFront.Get() : plain.Get());
-    context->OMSetBlendState(command.tint ? multiply.Get() : (step == Clear || step == Paint) && command.values.color[3] > 0 ? withColor.Get() : noColor.Get(), nullptr, ~0u);
+    context->OMSetBlendState(changes ? multiply.Get() : (step == Clear || step == Paint) && command.values.color[3] > 0 ? withColor.Get() : noColor.Get(), nullptr, ~0u);
     const bool ofMirror = step <= Restore, inside = command.depth > (ofMirror ? 1 : 0);
     const UINT8 value = ValueOf(step == Mark && inside ? command.depth - 1 : command.depth);
     context->OMSetDepthStencilState(depthStates[step][inside].Get(), value);
@@ -383,7 +384,9 @@ EXPORT void MirrorReleaseTint(ID3D11ShaderResourceView* view)
 // corners: 4 positions in clip space, in order around the mirror. Returns the event ID to issue.
 // key: 0, or for Mark and Count, to have the visible pixels counted, see MirrorTakeCount.
 // tint: null, or for Restore, with its corners in the same order: (0, 0), (1, 0), (1, 1), (0, 1).
-EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, INT64 key, ID3D11ShaderResourceView* tint)
+// rays: from the eye to the corners, and the distance from the eye to the mirror's plane, 4 times. Only used with a
+// reflectivity below 1, for Restore: the share of the light that is reflected straight on.
+EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, INT64 key, ID3D11ShaderResourceView* tint, const float* rays, float reflectivity)
 {
     const int index = nextCommand;
     nextCommand = (nextCommand + 1) % RingSize;
@@ -398,6 +401,10 @@ EXPORT int MirrorDraw(const float* corners, const float* color, int step, int de
     command.depth = depth;
     command.key = key;
     command.tint = tint;
+    command.values.hasTint = tint != nullptr;
+    command.values.reflectivity = rays ? reflectivity : 1;
+    if (rays)
+        memcpy(command.values.rays, rays, sizeof command.values.rays);
     return index;
 }
 
