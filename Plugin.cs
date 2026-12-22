@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace CRC3D_RenderOptimize;
 
-[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.10")]
+[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.14")]
 public class Plugin : BaseUnityPlugin
 {
     // Nothing here may depend on this component staying alive: unless BepInEx's HideManagerGameObject
@@ -20,11 +20,58 @@ public class Plugin : BaseUnityPlugin
         Config.SettingChanged += (_, _) => settings.Apply();
 
         Hotkey.Configure(settings, Logger);
-        DecalPrepass.Install(new Harmony(Info.Metadata.GUID), Logger);
-        GpuCulling.Install(new Harmony(Info.Metadata.GUID + ".culling"), Path.GetDirectoryName(Info.Location), Logger);
+        Mods.Configure(Info.Metadata.GUID, Path.GetDirectoryName(Info.Location), Logger);
+        Mods.Set(true);
     }
 
     private void OnDestroy() => Logger.LogInfo("BepInEx manager object destroyed; the plugin keeps running");
+}
+
+/// <summary>
+/// The kill switch. Off means that no method of the game is patched, nothing of ours renders, and everything we
+/// changed is put back. Only the hotkeys, the window and the log line stay.
+/// </summary>
+internal static class Mods
+{
+    private static string id, folder;
+    private static ManualLogSource log;
+
+    /// <summary>Not saved: the game always starts with everything on.</summary>
+    public static bool On { get; private set; }
+
+    public static void Configure(string harmonyId, string pluginFolder, ManualLogSource logger) => (id, folder, log) = (harmonyId, pluginFolder, logger);
+
+    /// <summary>Not while a frame is being rendered.</summary>
+    public static void Set(bool on)
+    {
+        if (on == On)
+            return;
+        On = on;
+        if (on)
+        {
+            DecalPrepass.Install(new Harmony(id), log);
+            GpuCulling.Install(new Harmony(id + ".culling"), folder, log);
+            return;
+        }
+        // One must not keep the other from being removed.
+        Try(GpuCulling.Uninstall);
+        Try(DecalPrepass.Uninstall);
+        var left = Harmony.GetAllPatchedMethods().Where(method => Harmony.GetPatchInfo(method)?.Owners.Any(owner => owner.StartsWith(id)) == true)
+            .Select(method => $"{method.DeclaringType?.Name}.{method.Name}").ToArray();
+        log.LogInfo(left.Length == 0 ? "All modifications are off, no patches left" : $"Patches that could not be removed: {string.Join(", ", left)}");
+    }
+
+    private static void Try(System.Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (System.Exception exception)
+        {
+            log.LogError(exception);
+        }
+    }
 }
 
 public enum CullingMode { Ours, Game }
@@ -39,8 +86,8 @@ internal class Settings(ConfigFile config)
     public readonly ConfigEntry<CullingMode> Culling = config.Bind("Culling", "Mode", CullingMode.Ours,
         "Ours: our GPU culling hides single objects and the game's own culling is stopped.\n" +
         "Game: only the game's own culling, like the unmodded game.");
-    public readonly ConfigEntry<KeyboardShortcut> CullingKey = config.Bind("Culling", "ToggleKey", new KeyboardShortcut(KeyCode.F10),
-        "Switches between our culling and the game's without opening the window.");
+    public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", new KeyboardShortcut(KeyCode.F10),
+        "Turns all modifications off, as if this plugin was not installed, and on again.");
     public readonly ConfigEntry<int> HideAfter = config.Bind("Culling", "HideAfter", 2, new ConfigDescription(
         "Tests in a row, one per frame, that must not see an object before it is hidden.", new AcceptableValueRange<int>(1, 60)));
     public readonly ConfigEntry<float> MinPixels = config.Bind("Culling", "MinPixels", 3f, new ConfigDescription(
@@ -62,6 +109,13 @@ internal class Settings(ConfigFile config)
     public readonly ConfigEntry<float> MirrorMinPixels = config.Bind("Mirrors", "MinArea", 100f, new ConfigDescription(
         "Mirrors that cover fewer pixels of the screen than this are black.", new AcceptableValueRange<float>(0f, 10000f)));
 
+    public readonly ConfigEntry<bool> StencilMirror = config.Bind("Mirrors", "Stencil", true,
+        "Prototype: draw the largest mirror straight into the image instead of a texture. Mirrors inside it are black.");
+    public readonly ConfigEntry<bool> MirrorMaskOnly = config.Bind("Mirrors", "MaskOnly", false,
+        "For testing: fill the visible part of the largest mirror with one colour.");
+    public readonly ConfigEntry<bool> MirrorShowEarly = config.Bind("Mirrors", "ShowEarly", false,
+        "For testing, if objects are missing in the largest mirror: switch them on before the main camera's culling, not after it.");
+
     public readonly ConfigEntry<KeyboardShortcut> WindowKey = config.Bind("Window", "Key", new KeyboardShortcut(KeyCode.F9),
         "Opens and closes the settings window.");
     public readonly ConfigEntry<bool> LogStats = config.Bind("Debug", "LogStats", true,
@@ -80,6 +134,9 @@ internal class Settings(ConfigFile config)
         GpuCulling.ShadowDrop = ShadowDrop.Value;
         Mirrors.MaxDepth = MirrorDepth.Value;
         Mirrors.MinPixels = MirrorMinPixels.Value;
+        StencilMirrors.Enabled = StencilMirror.Value;
+        StencilMirrors.MaskOnly = MirrorMaskOnly.Value;
+        StencilMirrors.ShowEarly = MirrorShowEarly.Value;
     }
 }
 
@@ -113,19 +170,19 @@ internal class Hotkey : MonoBehaviour
         instance.toast = owner.AddComponent<Toast>();
         instance.window = ConfigWindow.Create(owner, settings);
         instance.lastLog = Time.unscaledTime;
-        log.LogInfo($"Hotkeys ready: {settings.WindowKey.Value} settings window, {settings.CullingKey.Value} our culling / the game's");
+        log.LogInfo($"Hotkeys ready: {settings.WindowKey.Value} settings window, {settings.KillKey.Value} all modifications on / off");
     }
 
     private void Update()
     {
         if (IsPressed(settings.WindowKey.Value))
             window.Toggle();
-        if (IsPressed(settings.CullingKey.Value))
+        if (IsPressed(settings.KillKey.Value))
         {
-            settings.Culling.Value = settings.Culling.Value == CullingMode.Ours ? CullingMode.Game : CullingMode.Ours;
-            var message = $"Culling: {(settings.Culling.Value == CullingMode.Ours ? "ours" : "the game's")}";
-            toast.Show(message);
+            var message = $"All modifications: {(Mods.On ? "off, stock game" : "on")}";
             log.LogInfo(message);
+            Mods.Set(!Mods.On);
+            toast.Show(message);
         }
 
         framesSinceLog++;
@@ -145,7 +202,13 @@ internal class Hotkey : MonoBehaviour
         // Nothing to report in menus and loading screens.
         if (OcclusionCullingMgr.Instance == null)
             return;
-        log.LogInfo($"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms), prepass {(DecalPrepass.Skipping ? "skipped" : "on")} | " +
+        var speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
+        if (!Mods.On)
+        {
+            log.LogInfo($"{speed}, all modifications off");
+            return;
+        }
+        log.LogInfo($"{speed}, prepass {(DecalPrepass.Skipping ? "skipped" : "on")} | " +
             $"culling: {(GpuCulling.Running ? $"ours, {GpuCulling.DescribeAndReset()}" : "the game's")}");
     }
 

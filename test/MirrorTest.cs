@@ -33,8 +33,41 @@ static class MirrorTest
         return m;
     }
 
+    // Depth of a point in a view whose near plane is the mirror: Unity's CalculateObliqueMatrix, -1 is nearest.
+    static float ObliqueDepth(in MirrorView v, Vector3 point)
+    {
+        var p = v.Projection; Vector4 n = v.Plane; Vector4 r = v.View.GetRow(0), u = v.View.GetRow(1), b = v.View.GetRow(2);
+        var c = new Vector4(n.x * r.x + n.y * r.y + n.z * r.z, n.x * u.x + n.y * u.y + n.z * u.z, n.x * b.x + n.y * b.y + n.z * b.z, n.x * v.Eye.x + n.y * v.Eye.y + n.z * v.Eye.z + n.w);
+        var q = new Vector4((Math.Sign(c.x) + p.m02) / p.m00, (Math.Sign(c.y) + p.m12) / p.m11, -1, (1 + p.m22) / p.m23);
+        c *= 2 / Vector4.Dot(c, q);
+        var at = v.View * new Vector4(point.x, point.y, point.z, 1);
+        return Vector4.Dot(c, at) / -at.z - 1;
+    }
+
+    // An eye close to a mirror, like in mirror_bug.rdc: 8.8 cm, while the game reflects 10 cm in front of the surface.
+    static (int Wrong, int All) CloseOrder(bool limited)
+    {
+        int wrong = 0, all = 0;
+        for (var i = 0; i < 20000; i++)
+        {
+            Vector3 normal = Vector3.back, surface = Vector3.zero, eye = new(R(-1.5f, 1.5f), R(-1, 1), i % 2 == 0 ? -.0885f : -R(.002f, 1));
+            var plane = MirrorMath.PlaneAt(normal, surface + normal * (limited ? MirrorMath.LimitOffset(.1f, normal, surface, eye) : .1f));
+            float t = 3.17f, near = .05f, far = 300; var p = Matrix4x4.zero; p.m00 = t * 9 / 16; p.m11 = t; p.m22 = -(far + near) / (far - near); p.m23 = -2 * far * near / (far - near); p.m32 = -1;
+            var target = new Vector3(R(-1.5f, 1.5f), R(-1, 1), 0);
+            var view = MirrorMath.Through(new MirrorView { View = Look(eye, target), Projection = p, Eye = eye, Window = MirrorView.FullWindow }, plane, MirrorView.FullWindow, [], 0);
+            // Along the reflected ray, all in front of the mirror and its plane.
+            var ray = (target - view.Eye).normalized; var start = -(plane.x * view.Eye.x + plane.y * view.Eye.y + plane.z * view.Eye.z + plane.w) / Vector3.Dot(ray, normal);
+            float a = Math.Max(start, .1f) + R(.01f, 5), b = a + R(.1f, 5);
+            all++; if (ObliqueDepth(view, view.Eye + ray * a) >= ObliqueDepth(view, view.Eye + ray * b)) wrong++;
+        }
+        return (wrong, all);
+    }
+
     static int Main()
     {
+        var (before, _) = CloseOrder(false); var (after, close) = CloseOrder(true);
+        Console.WriteLine($"near and far swapped close to a mirror: {after} of {close} (with the game's fixed distance {before})");
+        if (after != 0 || before < close / 2) return 1;
         int tooFar = 0, sweepMissed = 0, sweepNeeded = 0, coneCulled = 0, windowLeft = 0, paths = 0, failures = 0, culled = 0, all = 0, areaErrors = 0, areas = 0; var byDepth = new int[7];
         for (var scene = 0; scene < 20000; scene++)
         {

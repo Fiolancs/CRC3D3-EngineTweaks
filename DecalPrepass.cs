@@ -35,9 +35,12 @@ internal static class DecalPrepass
     private static readonly List<BgRenderGate> gates = [];
     private static ManualLogSource log;
     private static PropertyInfo rendererFeatures;
-    private static FieldInfo copyDepthMode;
+    private static FieldInfo copyDepthMode, decalPass;
+    private static PropertyInfo decalTextures;
 
     private static ScriptableRenderer renderer;
+    private static object gameCopyDepth; // before we changed it
+    private static Harmony ownHarmony;
     private static ScriptableRendererFeature feature;
     private static bool skipping;
     private static bool failed;
@@ -52,6 +55,8 @@ internal static class DecalPrepass
     public static void Install(Harmony harmony, ManualLogSource logger)
     {
         log = logger;
+        failed = false;
+        ownHarmony = harmony;
         try
         {
             rendererFeatures = Require(AccessTools.Property(typeof(ScriptableRenderer), "rendererFeatures"), "ScriptableRenderer.rendererFeatures");
@@ -73,12 +78,33 @@ internal static class DecalPrepass
             return;
         }
 
+        Live.Clear();
         foreach (var decal in UnityEngine.Object.FindObjectsOfType<DecalProjector>())
             if (decal.isActiveAndEnabled)
                 Live.Add(decal);
 
         RenderPipelineManager.beginContextRendering += BeforeRender;
         log.LogInfo("Hooked URP");
+    }
+
+    /// <summary>Switches the game's prepass on again and removes all patches. Install starts it again.</summary>
+    public static void Uninstall()
+    {
+        RenderPipelineManager.beginContextRendering -= BeforeRender;
+        try
+        {
+            if (skipping)
+                Switch(false);
+            if (gameCopyDepth is { } mode && renderer != null)
+                copyDepthMode.SetValue(renderer, mode);
+            gameCopyDepth = null;
+            renderer = null;
+            feature = null;
+        }
+        finally
+        {
+            ownHarmony.UnpatchSelf();
+        }
     }
 
     private static T Require<T>(T member, string name) where T : MemberInfo =>
@@ -151,6 +177,7 @@ internal static class DecalPrepass
         if (skipping)
             Switch(false);
         renderer = current;
+        gameCopyDepth = null;
         feature = null;
         if (current is not UniversalRenderer)
             return;
@@ -190,8 +217,10 @@ internal static class DecalPrepass
 
         // In the "after transparents" mode the copy would come too late for fog. URP itself switches to
         // this mode for good once any pass asks for depth earlier.
-        if ((CopyDepthMode)copyDepthMode.GetValue(renderer) == CopyDepthMode.AfterTransparents)
-            copyDepthMode.SetValue(renderer, CopyDepthMode.AfterOpaques);
+        if ((CopyDepthMode)copyDepthMode.GetValue(renderer) != CopyDepthMode.AfterTransparents)
+            return;
+        gameCopyDepth = CopyDepthMode.AfterTransparents;
+        copyDepthMode.SetValue(renderer, CopyDepthMode.AfterOpaques);
     }
 
     private static void CameraInitialized(ref CameraData cameraData)
@@ -201,17 +230,42 @@ internal static class DecalPrepass
         // The prepass gave every camera a depth texture, including those with the option turned off.
         cameraData.requiresDepthTexture = true;
         var target = cameraData.cameraTargetDescriptor;
-        EnsureStandIns(target.width, target.height);
+        if (EnsureStandIns(target.width, target.height))
+            BindStandIns();
+    }
+
+    /// <summary>For another view inside the main camera's: its decals are placed for its own.</summary>
+    public static void HideDecals(CommandBuffer commands, int width, int height)
+    {
+        if (skipping || feature == null)
+            return;
+        EnsureStandIns(width, height);
+        commands.SetGlobalTexture(DBuffer0, albedoAndMask);
+        commands.SetGlobalTexture(DBuffer1, normal);
+        commands.SetGlobalTexture(DBuffer2, albedoAndMask);
+    }
+
+    public static void ShowDecals(CommandBuffer commands)
+    {
+        if (skipping || feature == null)
+            return;
+        decalPass ??= Require(AccessTools.Field(feature.GetType(), "m_DBufferRenderPass"), "DecalRendererFeature.m_DBufferRenderPass");
+        decalTextures ??= Require(AccessTools.Property(decalPass.FieldType, "dBufferColorHandles"), "DBufferRenderPass.dBufferColorHandles");
+        if (decalPass.GetValue(feature) is not { } pass)
+            return;
+        foreach (var texture in (RTHandle[])decalTextures.GetValue(pass))
+            if (texture?.rt != null)
+                commands.SetGlobalTexture(texture.name, texture.nameID);
     }
 
     private static void IntermediateColorChecked(ref bool __result) => __result |= skipping;
 
     // The shaders fetch these by pixel position, and a fetch outside the texture returns 0, which means
     // "fully covered by a black decal". So they must be at least as large as the largest camera target.
-    private static void EnsureStandIns(int width, int height)
+    private static bool EnsureStandIns(int width, int height)
     {
         if (albedoAndMask != null && normal != null && albedoAndMask.width >= width && albedoAndMask.height >= height)
-            return;
+            return false;
 
         if (albedoAndMask != null)
         {
@@ -222,8 +276,8 @@ internal static class DecalPrepass
         UnityEngine.Object.Destroy(normal);
         albedoAndMask = CreateSolid("NoDecal_AlbedoMask", width, height, ClearAlbedoAndMask);
         normal = CreateSolid("NoDecal_Normal", width, height, ClearNormal);
-        BindStandIns();
         log.LogInfo($"Created {width}x{height} no-decal textures");
+        return true;
     }
 
     private static Texture2D CreateSolid(string name, int width, int height, Color32 color)

@@ -40,6 +40,13 @@ internal static class MirrorMath
     public static Vector4 PlaneAt(Vector3 normal, Vector3 point) => new(normal.x, normal.y, normal.z, -Vector3.Dot(normal, point));
 
     /// <summary>
+    /// How far in front of its surface a mirror reflects. The game has a fixed distance, but with the eye between that
+    /// plane and the surface, what is far away would cover what is near.
+    /// </summary>
+    public static float LimitOffset(float offset, Vector3 normal, Vector3 surface, Vector3 eye) =>
+        Math.Min(offset, 0.5f * Math.Max(0, Vector3.Dot(normal, eye - surface)));
+
+    /// <summary>
     /// The planes from the eye through the edges of a mirror, facing inwards. Seen from the side a mirror is a
     /// narrow slanted shape, much smaller than the rectangle around it.
     /// </summary>

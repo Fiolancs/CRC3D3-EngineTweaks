@@ -70,8 +70,7 @@ internal class ConfigWindow : MonoBehaviour
     private static void SetClickToRotate(bool value)
     {
         var camera = GameMain.MainCamera;
-        if (camera != null)
-            camera.clickToRotate = value;
+        camera?.clickToRotate = value;
     }
 
     private void OnGUI()
@@ -83,6 +82,13 @@ internal class ConfigWindow : MonoBehaviour
 
     private void Draw(int id)
     {
+        if (!Mods.On)
+        {
+            GUILayout.Label($"All modifications are off, this is the stock game. {settings.KillKey.Value} turns them on.");
+            Toggle(settings.LogStats, $"Log the frame rate every {settings.LogInterval.Value:0.#} s");
+            GUI.DragWindow();
+            return;
+        }
         GUILayout.Label("<b>Decal normals prepass</b>");
         var mode = GUILayout.SelectionGrid((int)settings.Mode.Value, modeNames, modeNames.Length);
         if (mode != (int)settings.Mode.Value)
@@ -109,6 +115,14 @@ internal class ConfigWindow : MonoBehaviour
         characterRadius = GUILayout.HorizontalSlider(characterRadius, 1, 10);
         GUILayout.Label($"Mirrors in mirrors: {mirrorDepth:0} deep, then black");
         mirrorDepth = GUILayout.HorizontalSlider(mirrorDepth, 1, 12);
+        Toggle(settings.StencilMirror, "Largest mirror straight into the image (stencil)");
+        if (settings.StencilMirror.Value)
+        {
+            Toggle(settings.MirrorMaskOnly, "Test: only fill it with a colour");
+            Toggle(settings.MirrorShowEarly, "Test: switch its objects on before the main culling");
+            if (!StencilMirrors.Active)
+                GUILayout.Label("The stencil mirror is not running, see the BepInEx log");
+        }
         // Every change is written to the config file, so wait until the slider is released.
         if (GUIUtility.hotControl == 0)
         {
@@ -132,6 +146,7 @@ internal class ConfigWindow : MonoBehaviour
             Row("Shadow casters switched off", stats.ShadowsOff.ToString());
             Row("NPCs hidden", $"{stats.NpcsHidden} of {stats.Npcs}");
             Row("GPU time / result age", $"{stats.GpuMs:0.00} ms / {stats.FramesLate} frames");
+            Row("Mirrors, GPU time", $"{StencilMirrors.GpuMs:0.00} ms");
         }
 
         GUILayout.Space(8);
