@@ -34,7 +34,7 @@ internal static class GameCulling
     public static void Install(Harmony harmony, ManualLogSource logger)
     {
         log = logger;
-        var slot = AccessTools.Inner(typeof(BgRenderGate), "Slot") ?? throw new MissingMemberException("BgRenderGate.Slot");
+        Type slot = AccessTools.Inner(typeof(BgRenderGate), "Slot") ?? throw new MissingMemberException("BgRenderGate.Slot");
         slotRenderer = Field(slot, "renderer");
         slotHidden = Field(slot, "appliedHidden");
         gateSlots = (IDictionary)Field(typeof(BgRenderGate), "s_slots").GetValue(null);
@@ -58,7 +58,7 @@ internal static class GameCulling
 
     private static void Patch(Harmony harmony, Type type, string method, string prefix = null, string postfix = null)
     {
-        var target = AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method);
+        MethodInfo target = AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method);
         harmony.Patch(target,
             prefix == null ? null : new HarmonyMethod(typeof(GameCulling), prefix),
             postfix == null ? null : new HarmonyMethod(typeof(GameCulling), postfix));
@@ -79,11 +79,11 @@ internal static class GameCulling
         savedNpcDelay = (float)npcDelay.GetValue(manager);
         npcDelay.SetValue(manager, NpcHideDelay);
         ((Dictionary<int, float>)hideTimers.GetValue(manager)).Clear();
-        var states = (int[])activeStates.GetValue(manager);
-        var shown = 0;
-        foreach (var pair in (Dictionary<int, List<OccludeeGroup>>)groups.GetValue(manager))
+        int[] states = (int[])activeStates.GetValue(manager);
+        int shown = 0;
+        foreach (KeyValuePair<int, List<OccludeeGroup>> pair in (Dictionary<int, List<OccludeeGroup>>)groups.GetValue(manager))
         {
-            foreach (var group in pair.Value)
+            foreach (OccludeeGroup group in pair.Value)
                 if (group != null)
                     group.OnOcclusionVisible();
             if (pair.Key <= 0 || pair.Key >= states.Length)
@@ -100,15 +100,15 @@ internal static class GameCulling
         if (!Active)
             return;
         Active = false;
-        var manager = replaced;
+        OcclusionCullingMgr manager = replaced;
         replaced = null;
         if (manager == null)
             return;
         npcDelay.SetValue(manager, savedNpcDelay);
         // Every room counts as seen last time, so the game starts the hide timer of those it does not see now.
-        var previous = (HashSet<int>)previousIds.GetValue(manager);
+        HashSet<int> previous = (HashSet<int>)previousIds.GetValue(manager);
         previous.Clear();
-        foreach (var id in ((Dictionary<int, List<OccludeeGroup>>)groups.GetValue(manager)).Keys)
+        foreach (int id in ((Dictionary<int, List<OccludeeGroup>>)groups.GetValue(manager)).Keys)
             previous.Add(id);
         log.LogInfo("Game culling is in charge again");
     }
@@ -138,26 +138,26 @@ internal static class GameCulling
     /// <summary>Adds all used NPC slots: boxes for mirror planes, spheres (extents = radius) for characters.</summary>
     public static void AddNpcs(List<(int Slot, Bounds Bounds, bool IsPlane)> npcs, float characterRadius)
     {
-        var native = GPUOnlyRenderer.Instance;
+        GPUOnlyRenderer native = GPUOnlyRenderer.Instance;
         if (native == null || npcTransforms.GetValue(native) is not GPUOnlyRenderer.NPCTransformData[] transforms)
             return;
-        for (var i = 0; i < native.NPCHighWater; i++)
+        for (int i = 0; i < native.NPCHighWater; i++)
         {
             if (!native.IsNPCSlotUsed(i))
                 continue;
-            ref var npc = ref transforms[i];
-            var plane = (npc.flags & 2) != 0;
-            var box = new Bounds(new Vector3(npc.headX, npc.headY, npc.headZ), Vector3.zero);
+            ref GPUOnlyRenderer.NPCTransformData npc = ref transforms[i];
+            bool plane = (npc.flags & 2) != 0;
+            Bounds box = new(new Vector3(npc.headX, npc.headY, npc.headZ), Vector3.zero);
             box.Encapsulate(new Vector3(npc.footX, npc.footY, npc.footZ));
             if (plane)
             {
-                var right = new Vector3(Math.Abs(npc.planeRightX), Math.Abs(npc.planeRightY), Math.Abs(npc.planeRightZ));
+                Vector3 right = new(Math.Abs(npc.planeRightX), Math.Abs(npc.planeRightY), Math.Abs(npc.planeRightZ));
                 box.Expand(right * npc.boundsWidth);
             }
             else
             {
                 // Animations move arms, legs and hair far from the head and feet the game tracks.
-                var radius = Math.Max(characterRadius, box.size.magnitude) + npc.boundsWidth / 2;
+                float radius = Math.Max(characterRadius, box.size.magnitude) + npc.boundsWidth / 2;
                 box = new Bounds(box.center, Vector3.one * (2 * radius));
             }
             npcs.Add((i, box, plane));
@@ -167,12 +167,12 @@ internal static class GameCulling
     /// <summary>Every used slot is visible, except the given ones.</summary>
     public static void SetHiddenNpcs(HashSet<int> hidden)
     {
-        var native = GPUOnlyRenderer.Instance;
+        GPUOnlyRenderer native = GPUOnlyRenderer.Instance;
         if (native == null)
             return;
-        var visible = (HashSet<int>)visibleNpcs.GetValue(native);
+        HashSet<int> visible = (HashSet<int>)visibleNpcs.GetValue(native);
         visible.Clear();
-        for (var i = 0; i < native.NPCHighWater; i++)
+        for (int i = 0; i < native.NPCHighWater; i++)
             if (native.IsNPCSlotUsed(i) && !hidden.Contains(i))
                 visible.Add(i);
     }

@@ -49,7 +49,7 @@ int main()
     long marked = 0, wrong = 0, spill = 0, depthOff = 0, stencilLeft = 0, reds = 0, fills = 0, blues = 0, blocked = 0, farSpill = 0, tinted = 0, tintOff = 0, tintOffHdr = 0; double worst = 0;
     for (int run = 0; run < 60; run++)
     {
-        const UINT samples = run % 2 ? 4 : 1, W = run % 3 ? 640 : 641, H = 360;
+        const UINT samples = (run % 2) ? 4 : 1, W = (run % 3) ? 640 : 641, H = 360;
         const auto format = run % 8 >= 4 ? DXGI_FORMAT_R11G11B10_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM; // the game has the first one
         CD3D11_TEXTURE2D_DESC cdsc(format, W, H, 1, 1, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, samples), ddsc(DXGI_FORMAT_R32G8X24_TYPELESS, W, H, 1, 1, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, samples);
         ComPtr<ID3D11Texture2D> color, depth, color0, depth0; dev->CreateTexture2D(&cdsc, nullptr, &color); dev->CreateTexture2D(&ddsc, nullptr, &depth); dev->CreateTexture2D(&cdsc, nullptr, &color0); dev->CreateTexture2D(&ddsc, nullptr, &depth0);

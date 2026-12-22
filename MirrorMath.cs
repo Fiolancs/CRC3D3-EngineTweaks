@@ -26,11 +26,11 @@ internal static class MirrorMath
 
     public static Matrix4x4 Reflection(Vector4 plane)
     {
-        var n = new Vector3(plane.x, plane.y, plane.z);
-        var m = Matrix4x4.identity;
-        for (var row = 0; row < 3; row++)
+        Vector3 n = new(plane.x, plane.y, plane.z);
+        Matrix4x4 m = Matrix4x4.identity;
+        for (int row = 0; row < 3; row++)
         {
-            for (var column = 0; column < 3; column++)
+            for (int column = 0; column < 3; column++)
                 m[row, column] -= 2 * n[row] * n[column];
             m[row, 3] = -2 * plane.w * n[row];
         }
@@ -52,18 +52,18 @@ internal static class MirrorMath
     /// </summary>
     public static Vector4[] Cone(Vector3 eye, Vector3[] corners)
     {
-        var center = Vector3.zero;
-        foreach (var corner in corners)
+        Vector3 center = Vector3.zero;
+        foreach (Vector3 corner in corners)
             center += corner / corners.Length;
-        var planes = new Vector4[corners.Length];
-        for (var i = 0; i < corners.Length; i++)
+        Vector4[] planes = new Vector4[corners.Length];
+        for (int i = 0; i < corners.Length; i++)
         {
             Vector3 a = corners[i], b = corners[(i + 1) % corners.Length];
             a += (a - center) * ConeMargin;
             b += (b - center) * ConeMargin;
-            var normal = Vector3.Cross(a - eye, b - eye);
-            var length = (float)Math.Sqrt(normal.sqrMagnitude);
-            var side = Vector3.Dot(normal, center - eye);
+            Vector3 normal = Vector3.Cross(a - eye, b - eye);
+            float length = (float)Math.Sqrt(normal.sqrMagnitude);
+            float side = Vector3.Dot(normal, center - eye);
             // An eye in the plane of the mirror gives no direction: no limit then.
             planes[i] = length < 1e-6f || Math.Abs(side) < 1e-5f * length ? new Vector4(0, 0, 0, 1)
                 : PlaneAt(normal * (Math.Sign(side) / length), eye);
@@ -75,8 +75,8 @@ internal static class MirrorMath
     private static Vector4 Reflect(in Matrix4x4 reflection, Vector4 plane)
     {
         Vector4 result = default;
-        for (var column = 0; column < 4; column++)
-            for (var row = 0; row < 4; row++)
+        for (int column = 0; column < 4; column++)
+            for (int row = 0; row < 4; row++)
                 result[column] += reflection[row, column] * plane[row];
         return result;
     }
@@ -84,7 +84,7 @@ internal static class MirrorMath
     /// <summary>The view through a mirror that covers the given window and cone of the viewer.</summary>
     public static MirrorView Through(in MirrorView viewer, Vector4 plane, Vector4 window, Vector4[] cone, float maxDistance)
     {
-        var reflection = Reflection(plane);
+        Matrix4x4 reflection = Reflection(plane);
         return new MirrorView
         {
             View = viewer.View * reflection, Projection = viewer.Projection, Eye = reflection.MultiplyPoint3x4(viewer.Eye),
@@ -100,9 +100,9 @@ internal static class MirrorMath
     {
         window = default;
         Span<Vector4> points = stackalloc Vector4[MaxCorners], clipped = stackalloc Vector4[MaxCorners];
-        var matrix = viewer.Projection * viewer.View;
-        var count = corners.Length;
-        for (var i = 0; i < count; i++)
+        Matrix4x4 matrix = viewer.Projection * viewer.View;
+        int count = corners.Length;
+        for (int i = 0; i < count; i++)
         {
             points[i] = matrix * new Vector4(corners[i].x, corners[i].y, corners[i].z, 1);
         }
@@ -112,11 +112,11 @@ internal static class MirrorMath
             new Vector4(0, 0, 0, 1), new Vector4(1, 0, 0, -viewer.Window.x), new Vector4(-1, 0, 0, viewer.Window.z),
             new Vector4(0, 1, 0, -viewer.Window.y), new Vector4(0, -1, 0, viewer.Window.w),
         };
-        for (var side = 0; side < sides.Length && count > 0; side++)
+        for (int side = 0; side < sides.Length && count > 0; side++)
         {
-            var bias = side == 0 ? -1e-3f : 0;
-            var next = 0;
-            for (var i = 0; i < count; i++)
+            float bias = side == 0 ? -1e-3f : 0;
+            int next = 0;
+            for (int i = 0; i < count; i++)
             {
                 Vector4 a = points[i], b = points[(i + 1) % count];
                 float da = Vector4.Dot(sides[side], a) + bias, db = Vector4.Dot(sides[side], b) + bias;
@@ -126,7 +126,7 @@ internal static class MirrorMath
                     clipped[next++] = a + (b - a) * (da / (da - db));
             }
             count = next;
-            var swap = points;
+            Span<Vector4> swap = points;
             points = clipped;
             clipped = swap;
         }
@@ -135,7 +135,7 @@ internal static class MirrorMath
 
         float area = 0;
         window = new Vector4(1, 1, -1, -1);
-        for (var i = 0; i < count; i++)
+        for (int i = 0; i < count; i++)
         {
             Vector4 a = points[i] / points[i].w, b = points[(i + 1) % count] / points[(i + 1) % count].w;
             area += a.x * b.y - b.x * a.y;
@@ -150,7 +150,7 @@ internal static class MirrorMath
     {
         float left = view.Window.x - WindowMargin, bottom = view.Window.y - WindowMargin;
         float width = view.Window.z + WindowMargin - left, height = view.Window.w + WindowMargin - bottom;
-        var crop = Matrix4x4.identity;
+        Matrix4x4 crop = Matrix4x4.identity;
         crop.m00 = 2 / width;
         crop.m03 = -(2 * left + width) / width;
         crop.m11 = 2 / height;
@@ -161,9 +161,9 @@ internal static class MirrorMath
     /// <summary>The planes of the cropped frustum, the mirror, its edges and the distance limit, facing inwards.</summary>
     public static Vector4[] Planes(in MirrorView view)
     {
-        var backwards = view.View.GetRow(2);
+        Vector4 backwards = view.View.GetRow(2);
         backwards.w += view.MaxDistance;
-        var limit = view.MaxDistance > 0 ? backwards : new Vector4(0, 0, 0, 1);
+        Vector4 limit = view.MaxDistance > 0 ? backwards : new Vector4(0, 0, 0, 1);
         return [.. FrustumPlanes(Cropped(view)), view.Plane, limit, .. view.Cone];
     }
 
@@ -179,7 +179,7 @@ internal static class MirrorMath
     /// </summary>
     public static float Reach(in MirrorView view)
     {
-        var p = view.Projection;
+        Matrix4x4 p = view.Projection;
         float x = Math.Max(Math.Abs(view.Window.x - WindowMargin + p.m02), Math.Abs(view.Window.z + WindowMargin + p.m02)) / Math.Abs(p.m00);
         float y = Math.Max(Math.Abs(view.Window.y - WindowMargin + p.m12), Math.Abs(view.Window.w + WindowMargin + p.m12)) / Math.Abs(p.m11);
         return view.MaxDistance * (float)Math.Sqrt(1 + x * x + y * y);
@@ -188,10 +188,10 @@ internal static class MirrorMath
     /// <summary>Whether a sphere touches the volume, at any time if it moves along the sweep. May say yes for a near miss.</summary>
     public static bool Intersects(Vector4[] planes, Vector3 center, float radius, Vector3 sweep = default)
     {
-        foreach (var plane in planes)
+        foreach (Vector4 plane in planes)
         {
-            var distance = plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w;
-            var change = plane.x * sweep.x + plane.y * sweep.y + plane.z * sweep.z;
+            float distance = plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w;
+            float change = plane.x * sweep.x + plane.y * sweep.y + plane.z * sweep.z;
             if (distance + Math.Max(change, 0) < -radius * Math.Sqrt(plane.x * plane.x + plane.y * plane.y + plane.z * plane.z))
                 return false;
         }

@@ -127,7 +127,7 @@ internal static unsafe class StencilMirrors
 
     private static SetCameraFunction CameraFunction(string name)
     {
-        var method = AccessTools.DeclaredMethod(typeof(ScriptableRenderer), name, [typeof(CommandBuffer), typeof(CameraData).MakeByRefType()])
+        MethodInfo method = AccessTools.DeclaredMethod(typeof(ScriptableRenderer), name, [typeof(CommandBuffer), typeof(CameraData).MakeByRefType()])
             ?? throw new MissingMethodException(nameof(ScriptableRenderer), name);
         return (SetCameraFunction)Delegate.CreateDelegate(typeof(SetCameraFunction), method);
     }
@@ -179,24 +179,24 @@ internal static unsafe class StencilMirrors
     /// </summary>
     private static bool DrawTint(ScriptableRenderContext context, Mirror_2DandOculus mirror)
     {
-        var (renderer, material) = Mirrors.SurfaceOf(mirror);
-        if (material == null || !HasTint(material) || !renderer.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh == null
+        (Renderer renderer, Material material) = Mirrors.SurfaceOf(mirror);
+        if (material == null || !HasTint(material) || !renderer.TryGetComponent<MeshFilter>(out MeshFilter filter) || filter.sharedMesh == null
             || !Create() || !CreateTintTarget())
             return false;
         block ??= new MaterialPropertyBlock();
         block.SetTexture(Mirrors.MainTex, Texture2D.whiteTexture);
         // From the world to the rectangle: (0, 0) at the first corner, (1, 1) at the opposite one, and the height above it.
         Vector3 right = corners[1] - corners[0], up = corners[3] - corners[0], normal = Mirrors.NormalOf(mirror).normalized;
-        var toRectangle = new Matrix4x4(right, up, normal, new Vector4(corners[0].x, corners[0].y, corners[0].z, 1)).inverse;
+        Matrix4x4 toRectangle = new Matrix4x4(right, up, normal, new Vector4(corners[0].x, corners[0].y, corners[0].z, 1)).inverse;
         MarkTime(context, true);
-        var commands = CommandBufferPool.Get("Mirror tint");
+        CommandBuffer commands = CommandBufferPool.Get("Mirror tint");
         commands.SetRenderTarget(tint);
         commands.ClearRenderTarget(false, true, Color.white);
         commands.SetViewProjectionMatrices(toRectangle, Matrix4x4.Ortho(0, 1, 0, 1, -1, 1));
         // Cameras look at a left-handed world with a right-handed view. If this one does not, front is back.
         commands.SetInvertCulling(toRectangle.determinant > 0);
         // Static batching puts many objects into one mesh, in world space.
-        var batched = renderer.isPartOfStaticBatch;
+        bool batched = renderer.isPartOfStaticBatch;
         commands.DrawMesh(filter.sharedMesh, batched ? Matrix4x4.identity : renderer.localToWorldMatrix, material,
             batched ? ((MeshRenderer)renderer).subMeshStartIndex : 0, 0, block);
         commands.SetInvertCulling(false);
@@ -211,11 +211,11 @@ internal static unsafe class StencilMirrors
     // the shader takes a white texture.
     private static bool HasTint(Material material)
     {
-        if (tints.TryGetValue(material, out var known))
+        if (tints.TryGetValue(material, out bool known))
             return known;
         Texture surface = null;
-        foreach (var id in material.GetTexturePropertyNameIDs())
-            if (id != Mirrors.MainTex && material.GetTexture(id) is var texture && texture != null && texture.name != "UnityWhite")
+        foreach (int id in material.GetTexturePropertyNameIDs())
+            if (id != Mirrors.MainTex && material.GetTexture(id) is Texture texture && texture != null && texture.name != "UnityWhite")
                 surface = texture;
         log.LogInfo($"Mirror material '{material.name}': {(surface != null ? $"tinted by '{surface.name}', {surface.width}x{surface.height}" : "no tint")}");
         return tints[material] = surface != null;
@@ -243,7 +243,7 @@ internal static unsafe class StencilMirrors
         if (!installed || failed)
             return;
         CollectTime();
-        var error = takeError();
+        int error = takeError();
         if (error != 0)
             Fail(error < 0 ? $"the depth buffer has no stencil, format {-error}" : $"Direct3D call failed at mirror.cpp:{error}");
         if (waiting == null || frame != Time.frameCount)
@@ -263,11 +263,11 @@ internal static unsafe class StencilMirrors
 
     // ---- Drawing ----
 
-    private class MirrorPass : ScriptableRenderPass
+    private sealed class MirrorPass : ScriptableRenderPass
     {
         public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
         {
-            var mirror = waiting;
+            Mirror_2DandOculus mirror = waiting;
             waiting = null;
             if (mirror == null || failed)
                 return;
@@ -279,7 +279,7 @@ internal static unsafe class StencilMirrors
             catch (Exception exception)
             {
                 Fail(exception.ToString());
-                var commands = CommandBufferPool.Get("Stencil mirror failed");
+                CommandBuffer commands = CommandBufferPool.Get("Stencil mirror failed");
                 Return(commands, renderingData.cameraData.renderer, ref renderingData.cameraData);
                 Flush(context, commands);
                 CommandBufferPool.Release(commands);
@@ -289,14 +289,14 @@ internal static unsafe class StencilMirrors
 
     private static void Draw(ScriptableRenderContext context, ref RenderingData main, Mirror_2DandOculus mirror)
     {
-        var renderer = main.cameraData.renderer;
-        var parts = RendererParts.Of(renderer);
-        var camera = Mirrors.SetUpCamera(0, mirror, view, main.cameraData.camera);
+        ScriptableRenderer renderer = main.cameraData.renderer;
+        RendererParts parts = RendererParts.Of(renderer);
+        Camera camera = Mirrors.SetUpCamera(0, mirror, view, main.cameraData.camera);
         camera.targetTexture = main.cameraData.camera.targetTexture; // for its size
         camera.cullingMatrix = MirrorMath.Cropped(view);
 
-        var data = main;
-        ref var cameraData = ref data.cameraData;
+        RenderingData data = main;
+        ref CameraData cameraData = ref data.cameraData;
         cameraData.camera = camera;
         cameraData.worldSpaceCameraPos = view.Eye;
         cameraData.maxShadowDistance = 0; // No shadow maps for this view, so no culling for them.
@@ -307,15 +307,15 @@ internal static unsafe class StencilMirrors
         // The main camera has been culled already. What is switched on now is only for the mirror, and stays on
         // until everything has been submitted.
         GpuCulling.Reveal(camera.cullingMask, planes);
-        if (!camera.TryGetCullingParameters(out var parameters))
+        if (!camera.TryGetCullingParameters(out ScriptableCullingParameters parameters))
             throw new InvalidOperationException("no culling parameters for the mirror's camera");
         renderer.SetupCullingParameters(ref parameters, ref cameraData);
         data.cullResults = context.Cull(ref parameters);
 
-        var commands = CommandBufferPool.Get("Stencil mirror");
-        var hasSky = camera.clearFlags == CameraClearFlags.Skybox && RenderSettings.skybox != null;
+        CommandBuffer commands = CommandBufferPool.Get("Stencil mirror");
+        bool hasSky = camera.clearFlags == CameraClearFlags.Skybox && RenderSettings.skybox != null;
         Span<float> before = stackalloc float[viewDependent.Length];
-        for (var i = 0; i < before.Length; i++)
+        for (int i = 0; i < before.Length; i++)
             before[i] = Shader.GetGlobalFloat(viewDependent[i]);
 
         commands.IssuePluginEvent(renderEvent, BeginTimeEvent);
@@ -324,9 +324,9 @@ internal static unsafe class StencilMirrors
             MaskOnly ? Color.magenta : hasSky ? Color.black : camera.backgroundColor.linear);
         if (!MaskOnly)
         {
-            foreach (var id in viewDependent)
+            foreach (int id in viewDependent)
                 commands.SetGlobalFloat(id, 0);
-            var size = cameraData.cameraTargetDescriptor;
+            RenderTextureDescriptor size = cameraData.cameraTargetDescriptor;
             DecalPrepass.HideDecals(commands, size.width, size.height);
             MirrorLights.Share(commands, renderer, main.lightData, ref data);
             SetView(commands, renderer, ref cameraData);
@@ -334,15 +334,15 @@ internal static unsafe class StencilMirrors
             commands.SetGlobalFloat(alphaToMask, cameraData.cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0);
             Flush(context, commands);
 
-            var opaqueOrder = main.cameraData.defaultOpaqueSortFlags;
+            SortingCriteria opaqueOrder = main.cameraData.defaultOpaqueSortFlags;
             DrawObjects(context, ref data, litTags, opaqueOrder, parts.Opaque);
-            foreach (var (tags, filter, transparent) in parts.Outlines)
+            foreach ((List<ShaderTagId> tags, FilteringSettings filter, bool transparent) in parts.Outlines)
                 if (!transparent)
                     DrawObjects(context, ref data, tags, opaqueOrder, filter);
 
             // Mirrors in the mirror are black for now.
             Mirrors.FindOthers(mirror, view, others);
-            foreach (var other in others)
+            foreach (Vector3[] other in others)
                 DrawQuad(commands, cameraData, other, Step.Paint, Color.black);
             others.Clear();
             // Not the tilted projection, which would cut into the sky.
@@ -353,12 +353,12 @@ internal static unsafe class StencilMirrors
             commands.SetGlobalVector(passData, default);
             commands.SetGlobalFloat(alphaToMask, 0);
             Flush(context, commands);
-            foreach (var (tags, filter, transparent) in parts.Outlines)
+            foreach ((List<ShaderTagId> tags, FilteringSettings filter, bool transparent) in parts.Outlines)
                 if (transparent)
                     DrawObjects(context, ref data, tags, SortingCriteria.CommonTransparent, filter);
             DrawObjects(context, ref data, litTags, SortingCriteria.CommonTransparent, parts.Transparent);
 
-            for (var i = 0; i < before.Length; i++)
+            for (int i = 0; i < before.Length; i++)
                 commands.SetGlobalFloat(viewDependent[i], before[i]);
             DecalPrepass.ShowDecals(commands);
         }
@@ -397,8 +397,8 @@ internal static unsafe class StencilMirrors
 
     private static void DrawObjects(ScriptableRenderContext context, ref RenderingData data, List<ShaderTagId> tags, SortingCriteria order, FilteringSettings filter)
     {
-        var settings = RenderingUtils.CreateDrawingSettings(tags, ref data, order);
-        var onlyMarked = new RenderStateBlock(RenderStateMask.Stencil)
+        DrawingSettings settings = RenderingUtils.CreateDrawingSettings(tags, ref data, order);
+        RenderStateBlock onlyMarked = new(RenderStateMask.Stencil)
         {
             stencilReference = Mark,
             stencilState = new StencilState(true, Mark, 0, CompareFunction.Equal, StencilOp.Keep, StencilOp.Keep, StencilOp.Keep),
@@ -408,10 +408,10 @@ internal static unsafe class StencilMirrors
 
     private static void DrawQuad(CommandBuffer commands, in CameraData cameraData, Vector3[] quad, Step step, Color color)
     {
-        var copy = cameraData;
-        var matrix = copy.GetGPUProjectionMatrix() * copy.GetViewMatrix();
-        var points = stackalloc Vector4[4];
-        for (var i = 0; i < 4; i++)
+        CameraData copy = cameraData;
+        Matrix4x4 matrix = copy.GetGPUProjectionMatrix() * copy.GetViewMatrix();
+        Vector4* points = stackalloc Vector4[4];
+        for (int i = 0; i < 4; i++)
             points[i] = matrix * new Vector4(quad[i].x, quad[i].y, quad[i].z, 1);
         commands.IssuePluginEvent(renderEvent, draw(points, &color, step, step == Step.Restore && tinted ? tintView : IntPtr.Zero));
     }
@@ -425,7 +425,7 @@ internal static unsafe class StencilMirrors
     {
         if (!installed || !Create())
             return;
-        var commands = CommandBufferPool.Get("Mirror time");
+        CommandBuffer commands = CommandBufferPool.Get("Mirror time");
         commands.IssuePluginEvent(renderEvent, begin ? BeginTimeEvent : EndTimeEvent);
         Flush(context, commands);
         CommandBufferPool.Release(commands);
@@ -433,7 +433,7 @@ internal static unsafe class StencilMirrors
 
     private static void CollectTime()
     {
-        takeTime(out var ms);
+        takeTime(out float ms);
         timeSum += ms;
         logSum += ms;
         if (++timeFrames < TimeWindow)
@@ -444,7 +444,7 @@ internal static unsafe class StencilMirrors
 
     public static string DescribeAndReset(int frames)
     {
-        var text = $"{(float)drawn / frames:0.0} by stencil/frame, all mirrors GPU {logSum / frames:0.00} ms/frame";
+        string text = $"{(float)drawn / frames:0.0} by stencil/frame, all mirrors GPU {logSum / frames:0.00} ms/frame";
         drawn = 0;
         logSum = 0;
         return text;
@@ -452,7 +452,7 @@ internal static unsafe class StencilMirrors
 
     // ---- What the main camera's renderer draws ----
 
-    private class RendererParts
+    private sealed class RendererParts
     {
         private static FieldInfo opaquePass, transparentPass, filtering;
         private static PropertyInfo features;
@@ -474,17 +474,17 @@ internal static unsafe class StencilMirrors
         {
             if (owner == renderer)
                 return current;
-            var parts = new RendererParts
+            RendererParts parts = new()
             {
                 Opaque = (FilteringSettings)filtering.GetValue(opaquePass.GetValue(renderer)),
                 Transparent = (FilteringSettings)filtering.GetValue(transparentPass.GetValue(renderer)),
             };
-            foreach (var feature in (List<ScriptableRendererFeature>)features.GetValue(renderer))
+            foreach (ScriptableRendererFeature feature in (List<ScriptableRendererFeature>)features.GetValue(renderer))
             {
                 if (feature is not OutlineRenderObjectsFeature outline || !outline.isActive || outline.settings.passNames is not { Length: > 0 } names)
                     continue;
-                var transparent = outline.settings.renderQueueType == OutlineRenderObjectsFeature.OutlineQueueType.Transparent;
-                var filter = new FilteringSettings(transparent ? RenderQueueRange.transparent : RenderQueueRange.opaque, outline.settings.layerMask, OutlineRenderObjectsFeature.k_OutlineBit);
+                bool transparent = outline.settings.renderQueueType == OutlineRenderObjectsFeature.OutlineQueueType.Transparent;
+                FilteringSettings filter = new(transparent ? RenderQueueRange.transparent : RenderQueueRange.opaque, outline.settings.layerMask, OutlineRenderObjectsFeature.k_OutlineBit);
                 parts.Outlines.Add(([.. Array.ConvertAll(names, name => new ShaderTagId(name))], filter, transparent));
             }
             owner = renderer;

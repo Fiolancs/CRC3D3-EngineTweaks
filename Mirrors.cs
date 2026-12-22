@@ -25,7 +25,7 @@ internal static class Mirrors
     public static readonly int MainTex = Shader.PropertyToID("_MainTex");
 
     /// <summary>A mirror inside the view of another.</summary>
-    private class Child
+    private sealed class Child
     {
         public Mirror_2DandOculus Mirror;
         public Renderer Renderer;
@@ -90,7 +90,7 @@ internal static class Mirrors
         failed = false;
         try
         {
-            var type = typeof(Mirror_2DandOculus);
+            Type type = typeof(Mirror_2DandOculus);
             FieldInfo Field(string name) => AccessTools.Field(type, name) ?? throw new MissingFieldException(type.Name, name);
             enabledMirrors = Field("s_EnabledMirrors");
             reflectCamera = Field("m_Reflect_Camera");
@@ -157,7 +157,7 @@ internal static class Mirrors
             Look(camera);
             // As many as the quality setting allows of those that are visible. The first result takes a few frames,
             // and until then a mirror counts as an extra one: which one is really visible is not known yet.
-            var budget = getBudget();
+            int budget = getBudget();
             chosen.Clear();
             Take(Sight.Seen, budget);
             Take(Sight.Unknown, budget > 0 ? MaxDirect : 0);
@@ -165,12 +165,12 @@ internal static class Mirrors
 
             budgetWinners.Clear();
             budgetWinners.UnionWith(chosen);
-            foreach (var mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
+            foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
                 if (mirror != null && !(bool)configOff.GetValue(mirror))
                     showMirror(mirror, chosen.Contains(mirror));
-            var largest = 0f;
+            float largest = 0f;
             Mirror_2DandOculus main = null;
-            foreach (var (mirror, share, _, _) in inView)
+            foreach ((Mirror_2DandOculus mirror, float share, float _, Sight _) in inView)
                 if (share > largest && chosen.Contains(mirror))
                     (largest, main) = (share, mirror);
             StencilMirrors.Choose(main);
@@ -184,20 +184,20 @@ internal static class Mirrors
     private static void Look(Camera camera)
     {
         inView.Clear();
-        var viewer = ViewOf(camera);
-        foreach (var mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
+        MirrorView viewer = ViewOf(camera);
+        foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
         {
             if (mirror == null || (bool)configOff.GetValue(mirror) || (Material)onMaterial.GetValue(mirror) == null)
                 continue;
-            var renderer = (Renderer)mirrorRenderer.GetValue(mirror);
-            var share = See(viewer, mirror, renderer, out _);
+            Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
+            float share = See(viewer, mirror, renderer, out _);
             if (share <= 0)
                 continue;
-            var bounds = new Bounds(corners[0], Vector3.zero);
-            foreach (var corner in corners)
+            Bounds bounds = new(corners[0], Vector3.zero);
+            foreach (Vector3 corner in corners)
                 bounds.Encapsulate(corner);
-            var distance = (float)Math.Sqrt(bounds.SqrDistance(viewer.Eye));
-            var limit = (float)updateDistance.GetValue(mirror);
+            float distance = (float)Math.Sqrt(bounds.SqrDistance(viewer.Eye));
+            float limit = (float)updateDistance.GetValue(mirror);
             if (limit > 0 && distance > limit)
                 continue;
             long key = mirror.GetInstanceID(), nearKey = long.MaxValue - key;
@@ -207,7 +207,7 @@ internal static class Mirrors
             // The game's own margin, so that two mirrors at the same distance do not take turns.
             if (chosen.Contains(mirror))
                 distance -= Mathf.Clamp(distance * 0.2f, 0.6f, 1f);
-            var known = lastSeen.TryGetValue(key, out var last) && Time.unscaledTime - last.Tested <= VisibleHold;
+            bool known = lastSeen.TryGetValue(key, out (float Seen, float Tested) last) && Time.unscaledTime - last.Tested <= VisibleHold;
             inView.Add((mirror, share, distance, !known ? Sight.Unknown : Time.unscaledTime - last.Seen < VisibleHold ? Sight.Seen
                 : MayBeVisible(nearKey) ? Sight.Near : Sight.Hidden));
         }
@@ -216,7 +216,7 @@ internal static class Mirrors
 
     private static void Take(Sight sight, int limit)
     {
-        foreach (var mirror in inView)
+        foreach ((Mirror_2DandOculus Mirror, float Share, float Distance, Sight Sight) mirror in inView)
             if (mirror.Sight == sight && chosen.Count < limit)
                 chosen.Add(mirror.Mirror);
     }
@@ -233,17 +233,17 @@ internal static class Mirrors
             return true;
         try
         {
-            var viewer = ViewOf(current_cam);
+            MirrorView viewer = ViewOf(current_cam);
             screenPixels = current_cam.pixelWidth * current_cam.pixelHeight;
-            var renderer = (Renderer)mirrorRenderer.GetValue(__instance);
-            var share = See(viewer, __instance, renderer, out var window);
+            Renderer renderer = (Renderer)mirrorRenderer.GetValue(__instance);
+            float share = See(viewer, __instance, renderer, out Vector4 window);
             if (share * screenPixels < Math.Max(MinPixels, float.Epsilon))
             {
                 blackened++;
                 FillBlack(context, reflect_Tex);
                 return false;
             }
-            var view = MirrorMath.Through(viewer, PlaneOf(__instance, viewer.Eye), window, MirrorMath.Cone(viewer.Eye, corners), DistanceOf(__instance));
+            MirrorView view = MirrorMath.Through(viewer, PlaneOf(__instance, viewer.Eye), window, MirrorMath.Cone(viewer.Eye, corners), DistanceOf(__instance));
             if (StencilMirrors.Take(context, __instance, view, corners, current_cam))
             {
                 recentViews.Add((Time.frameCount, MirrorMath.Planes(view)));
@@ -253,8 +253,8 @@ internal static class Mirrors
             timing = true;
             shares += share;
             budget = MaxDepth - 1;
-            var key = (long)__instance.GetInstanceID();
-            var children = RenderChildren(context, __instance, view, key, 1, current_cam, reflect_Tex);
+            long key = (long)__instance.GetInstanceID();
+            List<Child> children = RenderChildren(context, __instance, view, key, 1, current_cam, reflect_Tex);
             // The game calculates its own view from this. Only now, because the mirror may also be in its own reflection.
             gameOffset = (float)planeOffset.GetValue(__instance);
             planeOffset.SetValue(__instance, OffsetOf(__instance, viewer.Eye));
@@ -313,7 +313,7 @@ internal static class Mirrors
     /// <summary>Right before Unity culls for a camera. Limits the view if it is a mirror's.</summary>
     public static bool Prepare(ref CameraData cameraData, out Vector4[] planes)
     {
-        var camera = cameraData.camera;
+        Camera camera = cameraData.camera;
         planes = currentPlanes;
         if (current == null || camera != currentCamera)
             return false;
@@ -333,21 +333,21 @@ internal static class Mirrors
         Camera screen, RenderTexture template)
     {
         deepest = Math.Max(deepest, depth);
-        var children = new List<Child>();
-        var maxDistance = (float)cullDistance.GetValue(self);
-        var mask = (int)layerMask.GetValue(self);
-        foreach (var mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
+        List<Child> children = new();
+        float maxDistance = (float)cullDistance.GetValue(self);
+        int mask = (int)layerMask.GetValue(self);
+        foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
         {
             if (mirror == null || mirror == self || (bool)configOff.GetValue(mirror) || (Material)onMaterial.GetValue(mirror) == null)
                 continue;
-            var renderer = (Renderer)mirrorRenderer.GetValue(mirror);
+            Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
             if (renderer == null || (mask & (1 << renderer.gameObject.layer)) == 0
                 || (maxDistance > 0 && renderer.bounds.SqrDistance(view.Eye) > maxDistance * maxDistance))
                 continue;
-            var share = See(view, mirror, renderer, out var window);
+            float share = See(view, mirror, renderer, out Vector4 window);
             if (share <= 0)
                 continue;
-            var child = spare.Count > 0 ? spare.Pop() : new Child();
+            Child child = spare.Count > 0 ? spare.Pop() : new Child();
             child.Mirror = mirror;
             child.Renderer = renderer;
             child.Window = window;
@@ -358,7 +358,7 @@ internal static class Mirrors
         }
         // The budget is for all branches together, so spend it on the largest first.
         children.Sort((a, b) => b.Share.CompareTo(a.Share));
-        foreach (var child in children)
+        foreach (Child child in children)
         {
             if (!MayBeVisible(child.Key))
                 continue; // Behind something, whatever is drawn on it.
@@ -369,9 +369,9 @@ internal static class Mirrors
             }
             budget--;
             child.Texture = RenderTexture.GetTemporary(template.descriptor);
-            var next = MirrorMath.Through(view, PlaneOf(child.Mirror, view.Eye), child.Window, child.Cone, DistanceOf(child.Mirror));
+            MirrorView next = MirrorMath.Through(view, PlaneOf(child.Mirror, view.Eye), child.Window, child.Cone, DistanceOf(child.Mirror));
             shares += child.Share;
-            var grandchildren = RenderChildren(context, child.Mirror, next, child.Key, depth + 1, screen, template);
+            List<Child> grandchildren = RenderChildren(context, child.Mirror, next, child.Key, depth + 1, screen, template);
             Render(context, child, next, grandchildren, depth + 1, screen);
         }
         return children;
@@ -380,8 +380,8 @@ internal static class Mirrors
     private static void Render(ScriptableRenderContext context, Child child, in MirrorView view, List<Child> children, int depth, Camera screen)
     {
         nested++;
-        var mirror = child.Mirror;
-        var camera = SetUpCamera(depth, mirror, view, screen);
+        Mirror_2DandOculus mirror = child.Mirror;
+        Camera camera = SetUpCamera(depth, mirror, view, screen);
         camera.targetTexture = child.Texture;
 
         SetCurrent(mirror, camera, view, children);
@@ -413,7 +413,7 @@ internal static class Mirrors
     /// <summary>A camera for what is seen through a mirror. One for each depth, from 2, and 0 for StencilMirrors.</summary>
     public static Camera SetUpCamera(int depth, Mirror_2DandOculus mirror, in MirrorView view, Camera screen)
     {
-        var camera = CameraFor(depth);
+        Camera camera = CameraFor(depth);
         camera.clearFlags = screen.clearFlags;
         camera.backgroundColor = screen.backgroundColor;
         camera.nearClipPlane = screen.nearClipPlane;
@@ -421,7 +421,7 @@ internal static class Mirrors
         camera.fieldOfView = screen.fieldOfView;
         camera.aspect = screen.aspect;
         camera.cullingMask = OverdrawFaceCameraUtility.AddFaceLayerIfNeeded((int)layerMask.GetValue(mirror));
-        for (var i = 0; i < cullDistances.Length; i++)
+        for (int i = 0; i < cullDistances.Length; i++)
             cullDistances[i] = Math.Max(0, (float)cullDistance.GetValue(mirror));
         camera.layerCullDistances = cullDistances;
         camera.GetUniversalAdditionalCameraData().renderShadows = !(bool)noShadows.GetValue(mirror);
@@ -441,12 +441,12 @@ internal static class Mirrors
             cameras.Add(null);
         if (cameras[depth] != null)
             return cameras[depth];
-        var owner = new GameObject($"Nested mirror camera {depth}") { hideFlags = HideFlags.HideAndDontSave };
+        GameObject owner = new($"Nested mirror camera {depth}") { hideFlags = HideFlags.HideAndDontSave };
         UnityEngine.Object.DontDestroyOnLoad(owner);
-        var camera = owner.AddComponent<Camera>();
+        Camera camera = owner.AddComponent<Camera>();
         camera.enabled = false;
         // Like the game's mirror cameras.
-        var data = camera.GetUniversalAdditionalCameraData();
+        UniversalAdditionalCameraData data = camera.GetUniversalAdditionalCameraData();
         data.renderPostProcessing = false;
         data.requiresDepthOption = CameraOverrideOption.Off;
         data.requiresColorOption = CameraOverrideOption.Off;
@@ -461,9 +461,9 @@ internal static class Mirrors
     private static void Apply(List<Child> children)
     {
         block ??= new MaterialPropertyBlock();
-        foreach (var child in children)
+        foreach (Child child in children)
         {
-            var renderer = child.Renderer;
+            Renderer renderer = child.Renderer;
             if (child.Applied || renderer == null)
                 continue;
             child.Applied = true;
@@ -472,11 +472,11 @@ internal static class Mirrors
             renderer.GetPropertyBlock(child.Block);
             // The game shows another object in place of a mirror that is off.
             child.Replacement.Clear();
-            var replacement = (GameObject)offReplacement.GetValue(child.Mirror);
+            GameObject replacement = (GameObject)offReplacement.GetValue(child.Mirror);
             if (!child.WasEnabled && replacement != null && replacement != child.Mirror.gameObject && replacement.activeInHierarchy)
             {
                 replacement.GetComponentsInChildren(renderers);
-                foreach (var other in renderers)
+                foreach (Renderer other in renderers)
                     if (covered.Add(other))
                     {
                         // The culling may have it off as well, and switches it on for this view: see IsCovered.
@@ -495,12 +495,12 @@ internal static class Mirrors
 
     private static void Restore(List<Child> children)
     {
-        foreach (var child in children)
+        foreach (Child child in children)
         {
             if (!child.Applied)
                 continue;
             child.Applied = false;
-            foreach (var (other, wasOff) in child.Replacement)
+            foreach ((Renderer other, bool wasOff) in child.Replacement)
             {
                 covered.Remove(other);
                 if (other != null)
@@ -517,7 +517,7 @@ internal static class Mirrors
 
     private static void Release(List<Child> children)
     {
-        foreach (var child in children)
+        foreach (Child child in children)
         {
             if (child.Texture != null)
                 RenderTexture.ReleaseTemporary(child.Texture);
@@ -542,7 +542,7 @@ internal static class Mirrors
 
     private static void FillBlack(ScriptableRenderContext context, RenderTexture target)
     {
-        var commands = CommandBufferPool.Get("Black mirror");
+        CommandBuffer commands = CommandBufferPool.Get("Black mirror");
         commands.SetRenderTarget(target);
         commands.ClearRenderTarget(true, true, Color.black);
         context.ExecuteCommandBuffer(commands);
@@ -561,7 +561,7 @@ internal static class Mirrors
     // The game reflects slightly in front of the surface.
     private static Vector4 PlaneOf(Mirror_2DandOculus mirror, Vector3 eye)
     {
-        var normal = NormalOf(mirror);
+        Vector3 normal = NormalOf(mirror);
         return MirrorMath.PlaneAt(normal, mirror.transform.position + normal * OffsetOf(mirror, eye));
     }
 
@@ -575,15 +575,15 @@ internal static class Mirrors
         window = default;
         if (renderer == null || Vector3.Dot(viewer.Eye - mirror.transform.position, NormalOf(mirror)) <= 0)
             return 0;
-        var bounds = renderer.localBounds;
+        Bounds bounds = renderer.localBounds;
         Vector3 min = bounds.min, max = bounds.max;
-        var z = bounds.center.z;
+        float z = bounds.center.z;
         corners[0] = renderer.transform.TransformPoint(new Vector3(min.x, min.y, z));
         corners[1] = renderer.transform.TransformPoint(new Vector3(max.x, min.y, z));
         corners[2] = renderer.transform.TransformPoint(new Vector3(max.x, max.y, z));
         corners[3] = renderer.transform.TransformPoint(new Vector3(min.x, max.y, z));
         // Seen through another mirror, only what is in front of that one exists.
-        var plane = viewer.Plane;
+        Vector4 plane = viewer.Plane;
         if (plane != Vector4.zero && Array.TrueForAll(corners, corner => Vector3.Dot(plane, corner) + plane.w <= 0))
             return 0;
         return MirrorMath.Project(viewer, corners, out window);
@@ -596,7 +596,7 @@ internal static class Mirrors
     /// <summary>The corners of the other mirrors in a mirror's view.</summary>
     public static void FindOthers(Mirror_2DandOculus self, in MirrorView view, List<Vector3[]> found)
     {
-        foreach (var mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
+        foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
             if (mirror != null && mirror != self && !(bool)configOff.GetValue(mirror)
                 && See(view, mirror, (Renderer)mirrorRenderer.GetValue(mirror), out _) > 0)
                 found.Add((Vector3[])corners.Clone());
@@ -607,7 +607,7 @@ internal static class Mirrors
     /// <summary>Whether a sphere, that may move along a sweep, is in one of the reflected views of the last frames.</summary>
     public static bool Sees(Vector3 center, float radius, Vector3 sweep = default)
     {
-        foreach (var view in recentViews)
+        foreach ((int Frame, Vector4[] Planes) view in recentViews)
             if (MirrorMath.Intersects(view.Planes, center, radius, sweep))
                 return true;
         return false;
@@ -623,7 +623,7 @@ internal static class Mirrors
     {
         if (current == null || camera != currentCamera || currentChildren.Count == 0)
             return false;
-        foreach (var child in currentChildren)
+        foreach (Child child in currentChildren)
         {
             if (child.Renderer == null)
                 continue;
@@ -635,13 +635,13 @@ internal static class Mirrors
 
     public static void SetTested(long key, bool visible)
     {
-        var now = Time.unscaledTime;
-        var seen = visible ? now : lastSeen.TryGetValue(key, out var last) ? last.Seen : float.MinValue;
+        float now = Time.unscaledTime;
+        float seen = visible ? now : lastSeen.TryGetValue(key, out (float Seen, float Tested) last) ? last.Seen : float.MinValue;
         lastSeen[key] = (seen, now);
     }
 
     // Not tested, or not for a while because it was out of view, counts as visible.
-    private static bool MayBeVisible(long key) => !lastSeen.TryGetValue(key, out var last)
+    private static bool MayBeVisible(long key) => !lastSeen.TryGetValue(key, out (float Seen, float Tested) last)
         || Time.unscaledTime - last.Tested > VisibleHold || Time.unscaledTime - last.Seen < VisibleHold;
 
     public static void Uninstall(Harmony harmony)
@@ -660,7 +660,7 @@ internal static class Mirrors
     {
         if (direct + nested + blackened == 0)
             return "none";
-        var text = $"{(float)direct / frames:0.0} + {(float)nested / frames:0.0} nested views/frame, up to {deepest} deep, {(float)blackened / frames:0.0} black/frame, {100 * shares / Math.Max(1, direct + nested):0.0}% of the screen each";
+        string text = $"{(float)direct / frames:0.0} + {(float)nested / frames:0.0} nested views/frame, up to {deepest} deep, {(float)blackened / frames:0.0} black/frame, {100 * shares / Math.Max(1, direct + nested):0.0}% of the screen each";
         direct = nested = blackened = deepest = 0;
         shares = 0;
         return text;

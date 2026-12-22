@@ -37,7 +37,7 @@ internal static class MirrorLights
     {
         forwardLights = AccessTools.Field(typeof(UniversalRenderer), "m_ForwardLights") ?? throw new MissingFieldException("m_ForwardLights");
         FieldInfo Field(string name) => AccessTools.Field(forwardLights.FieldType, name) ?? throw new MissingFieldException("ForwardLights", name);
-        for (var i = 0; i < vectors.Length; i++)
+        for (int i = 0; i < vectors.Length; i++)
             vectors[i] = Field(vectorFields[i]);
         layerMasks = Field("m_AdditionalLightsLayerMasks");
         validLayers = AccessTools.MethodDelegate<Func<uint, uint>>(AccessTools.DeclaredMethod(
@@ -47,29 +47,29 @@ internal static class MirrorLights
 
     public static void Share(CommandBuffer commands, ScriptableRenderer renderer, in LightData main, ref RenderingData mirror)
     {
-        var limit = UniversalRenderPipeline.maxVisibleAdditionalLights;
+        int limit = UniversalRenderPipeline.maxVisibleAdditionalLights;
         places.Clear();
         additional.Clear();
-        var mainLight = main.mainLightIndex >= 0 ? main.visibleLights[main.mainLightIndex].light : null;
+        Light mainLight = main.mainLightIndex >= 0 ? main.visibleLights[main.mainLightIndex].light : null;
         // Without any light of its own the main camera draws with shaders that have no lamps at all.
         if (main.additionalLightsCount > 0)
-            for (var i = 0; i < main.visibleLights.Length && additional.Count < limit; i++)
+            for (int i = 0; i < main.visibleLights.Length && additional.Count < limit; i++)
                 if (i != main.mainLightIndex)
                     Add(main.visibleLights[i].light);
-        var shared = additional.Count;
+        int shared = additional.Count;
 
-        var lights = mirror.cullResults.visibleLights;
-        var map = mirror.cullResults.GetLightIndexMap(Allocator.Temp);
+        NativeArray<VisibleLight> lights = mirror.cullResults.visibleLights;
+        NativeArray<int> map = mirror.cullResults.GetLightIndexMap(Allocator.Temp);
         mirror.lightData.mainLightIndex = -1;
-        for (var i = 0; i < map.Length; i++)
+        for (int i = 0; i < map.Length; i++)
         {
-            var light = i < lights.Length ? lights[i].light : null;
+            Light light = i < lights.Length ? lights[i].light : null;
             map[i] = -1;
             if (light == null)
                 continue;
             if (light == mainLight)
                 mirror.lightData.mainLightIndex = i;
-            else if (places.TryGetValue(light, out var place))
+            else if (places.TryGetValue(light, out int place))
                 map[i] = place;
             else if (shared > 0 && additional.Count < limit)
             {
@@ -97,8 +97,8 @@ internal static class MirrorLights
     // The arrays URP has filled for the main camera, to be extended in place.
     private static void Load(ScriptableRenderer renderer)
     {
-        var source = forwardLights.GetValue(renderer);
-        for (var i = 0; i < vectors.Length; i++)
+        object source = forwardLights.GetValue(renderer);
+        for (int i = 0; i < vectors.Length; i++)
             values[i] = (Vector4[])vectors[i].GetValue(source);
     }
 
@@ -117,19 +117,19 @@ internal static class MirrorLights
             intensities = new float[limit];
             shadowIntensities = new float[limit];
         }
-        var masks = (float[])layerMasks.GetValue(forwardLights.GetValue(renderer));
-        for (var i = 0; i < additional.Count; i++)
+        float[] masks = (float[])layerMasks.GetValue(forwardLights.GetValue(renderer));
+        for (int i = 0; i < additional.Count; i++)
         {
-            var light = additional[i];
+            Light light = additional[i];
             LightCustomParameter own = null;
-            var hasOwn = light != null && light.TryGetComponent(out own);
+            bool hasOwn = light != null && light.TryGetComponent(out own);
             colors[i] = hasOwn ? own._TestColor : Vector4.zero;
             intensities[i] = hasOwn ? own._TestLightIntensity : 1;
             shadowIntensities[i] = hasOwn ? own._TestShadowIntensity : 1;
             if (i >= shared)
                 masks[i] = BitConverter.Int32BitsToSingle((int)validLayers(light.GetUniversalAdditionalLightData().renderingLayers));
         }
-        for (var i = 0; i < values.Length; i++)
+        for (int i = 0; i < values.Length; i++)
             commands.SetGlobalVectorArray(vectorNames[i], values[i]);
         commands.SetGlobalFloatArray("_AdditionalLightsLayerMasks", masks);
         commands.SetGlobalVectorArray("_AdditionalLightCustomParametersTestColor", colors);

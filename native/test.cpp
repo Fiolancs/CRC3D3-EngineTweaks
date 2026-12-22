@@ -66,7 +66,7 @@ int main()
 
         const float light[3] = {.48f, -.6f, .64f};
         Lights sun{}; for (int k = 0; k < 3; k++) sun.directions[0][k] = light[k]; sun.directionCount = 1; sun.drop = 10;
-        const int slot = submit(B.data(), (int)B.size(), P, run % 3 ? &sun : nullptr, 0, tex.Get(), run); Expect(slot >= 0, "submit");
+        const int slot = submit(B.data(), (int)B.size(), P, (run % 3) ? &sun : nullptr, 0, tex.Get(), run); Expect(slot >= 0, "submit");
         event(slot);
         ComPtr<ID3D11RenderTargetView> r2; ComPtr<ID3D11DepthStencilView> d2; ComPtr<ID3D11Buffer> c2;
         ctx->OMGetRenderTargets(1, &r2, &d2); ctx->CSGetConstantBuffers(0, 1, &c2);
@@ -80,7 +80,7 @@ int main()
 
         // Exact reference over every pixel the volume can touch: [0] the object, [1] with its shadow.
         int sphere[2]{}, sphereShadow[2]{}, sampled = 0, wrong[2]{}, wrongOff[2]{}, missed[2]{}, occ[2]{}, vis = 0, off = 0, nearOff = 0;
-        for (size_t i = 0; i < B.size(); i++) for (int part = 0; part < (run % 3 ? 2 : 1); part++)
+        for (size_t i = 0; i < B.size(); i++) for (int part = 0; part < ((run % 3) ? 2 : 1); part++)
         {
             if (B[i].e[0] < 0)
             {   // No point on the sphere, or on its way along the light, may be in front of the depth buffer.

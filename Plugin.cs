@@ -15,7 +15,7 @@ public class Plugin : BaseUnityPlugin
     // is on, its manager object can be destroyed during startup, and Update never runs.
     private void Awake()
     {
-        var settings = new Settings(Config);
+        Settings settings = new(Config);
         settings.Apply();
         Config.SettingChanged += (_, _) => settings.Apply();
 
@@ -56,7 +56,7 @@ internal static class Mods
         // One must not keep the other from being removed.
         Try(GpuCulling.Uninstall);
         Try(DecalPrepass.Uninstall);
-        var left = Harmony.GetAllPatchedMethods().Where(method => Harmony.GetPatchInfo(method)?.Owners.Any(owner => owner.StartsWith(id)) == true)
+        string[] left = Harmony.GetAllPatchedMethods().Where(method => Harmony.GetPatchInfo(method)?.Owners.Any(owner => owner.StartsWith(id, System.StringComparison.Ordinal)) == true)
             .Select(method => $"{method.DeclaringType?.Name}.{method.Name}").ToArray();
         log.LogInfo(left.Length == 0 ? "All modifications are off, no patches left" : $"Patches that could not be removed: {string.Join(", ", left)}");
     }
@@ -76,7 +76,7 @@ internal static class Mods
 
 public enum CullingMode { Ours, Game }
 
-internal class Settings(ConfigFile config)
+internal sealed class Settings(ConfigFile config)
 {
     public readonly ConfigEntry<DecalMode> Mode = config.Bind("DecalPrepass", "Mode", DecalMode.Auto,
         "Auto: skip the depth-normals prepass and decal passes while no decal is in use.\n" +
@@ -141,7 +141,7 @@ internal class Settings(ConfigFile config)
 }
 
 /// <summary>Hotkeys, the periodic log line and the on-screen message, on an object of their own.</summary>
-internal class Hotkey : MonoBehaviour
+internal sealed class Hotkey : MonoBehaviour
 {
     private static Hotkey instance;
     private static Settings settings;
@@ -164,7 +164,7 @@ internal class Hotkey : MonoBehaviour
     {
         if (instance != null)
             return;
-        var owner = new GameObject("CRC3D_RenderOptimize") { hideFlags = HideFlags.HideAndDontSave };
+        GameObject owner = new("CRC3D_RenderOptimize") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(owner);
         instance = owner.AddComponent<Hotkey>();
         instance.toast = owner.AddComponent<Toast>();
@@ -179,7 +179,7 @@ internal class Hotkey : MonoBehaviour
             window.Toggle();
         if (IsPressed(settings.KillKey.Value))
         {
-            var message = $"All modifications: {(Mods.On ? "off, stock game" : "on")}";
+            string message = $"All modifications: {(Mods.On ? "off, stock game" : "on")}";
             log.LogInfo(message);
             Mods.Set(!Mods.On);
             toast.Show(message);
@@ -187,7 +187,7 @@ internal class Hotkey : MonoBehaviour
 
         framesSinceLog++;
         longestFrame = Mathf.Max(longestFrame, Time.unscaledDeltaTime);
-        var elapsed = Time.unscaledTime - lastLog;
+        float elapsed = Time.unscaledTime - lastLog;
         if (elapsed < settings.LogInterval.Value)
             return;
         if (settings.LogStats.Value)
@@ -202,7 +202,7 @@ internal class Hotkey : MonoBehaviour
         // Nothing to report in menus and loading screens.
         if (OcclusionCullingMgr.Instance == null)
             return;
-        var speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
+        string speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
         if (!Mods.On)
         {
             log.LogInfo($"{speed}, all modifications off");
@@ -218,7 +218,7 @@ internal class Hotkey : MonoBehaviour
 }
 
 // Separate component so that OnGUI only runs while a message is showing.
-internal class Toast : MonoBehaviour
+internal sealed class Toast : MonoBehaviour
 {
     private string text;
     private float hideAt;

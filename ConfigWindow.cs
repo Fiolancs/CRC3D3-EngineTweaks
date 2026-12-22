@@ -4,7 +4,7 @@ using UnityEngine;
 namespace CRC3D_RenderOptimize;
 
 /// <summary>Settings and live counts. Disabled while closed, so OnGUI costs nothing then.</summary>
-internal class ConfigWindow : MonoBehaviour
+internal sealed class ConfigWindow : MonoBehaviour
 {
     private const float RefreshInterval = 0.5f;
     private static readonly string[] modeNames = ["Auto", "Stock", "Skip"], cullingNames = ["Ours", "Game's"];
@@ -17,7 +17,7 @@ internal class ConfigWindow : MonoBehaviour
 
     public static ConfigWindow Create(GameObject owner, Settings settings)
     {
-        var window = owner.AddComponent<ConfigWindow>();
+        ConfigWindow window = owner.AddComponent<ConfigWindow>();
         window.enabled = false;
         window.settings = settings;
         return window;
@@ -69,13 +69,14 @@ internal class ConfigWindow : MonoBehaviour
     // What the game's own F1 key does together with the cursor lock. Otherwise the view follows the mouse.
     private static void SetClickToRotate(bool value)
     {
-        var camera = GameMain.MainCamera;
-        camera?.clickToRotate = value;
+        CameraMain camera = GameMain.MainCamera;
+        if (camera != null)
+            camera.clickToRotate = value;
     }
 
     private void OnGUI()
     {
-        var scale = Mathf.Max(1f, Screen.height / 1080f);
+        float scale = Mathf.Max(1f, Screen.height / 1080f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
         area = GUILayout.Window(0x43524333, area, Draw, $"Render Optimize ({settings.WindowKey.Value} closes)");
     }
@@ -90,14 +91,14 @@ internal class ConfigWindow : MonoBehaviour
             return;
         }
         GUILayout.Label("<b>Decal normals prepass</b>");
-        var mode = GUILayout.SelectionGrid((int)settings.Mode.Value, modeNames, modeNames.Length);
+        int mode = GUILayout.SelectionGrid((int)settings.Mode.Value, modeNames, modeNames.Length);
         if (mode != (int)settings.Mode.Value)
             settings.Mode.Value = (DecalMode)mode;
         GUILayout.Label($"Now: {(DecalPrepass.Skipping ? "skipped" : "rendered")}, {DecalPrepass.Live.Count} decals loaded");
 
         GUILayout.Space(8);
         GUILayout.Label("<b>Occlusion culling</b>");
-        var culling = GUILayout.SelectionGrid((int)settings.Culling.Value, cullingNames, cullingNames.Length);
+        int culling = GUILayout.SelectionGrid((int)settings.Culling.Value, cullingNames, cullingNames.Length);
         if (culling != (int)settings.Culling.Value)
             settings.Culling.Value = (CullingMode)culling;
         if (GpuCulling.Problem != null)
@@ -156,7 +157,7 @@ internal class ConfigWindow : MonoBehaviour
 
     private static void Toggle(ConfigEntry<bool> entry, string text)
     {
-        var value = GUILayout.Toggle(entry.Value, " " + text);
+        bool value = GUILayout.Toggle(entry.Value, " " + text);
         if (value != entry.Value)
             entry.Value = value;
     }

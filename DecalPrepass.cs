@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using BepInEx.Logging;
 using HarmonyLib;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -61,10 +62,10 @@ internal static class DecalPrepass
         {
             rendererFeatures = Require(AccessTools.Property(typeof(ScriptableRenderer), "rendererFeatures"), "ScriptableRenderer.rendererFeatures");
             copyDepthMode = Require(AccessTools.Field(typeof(UniversalRenderer), "m_CopyDepthMode"), "UniversalRenderer.m_CopyDepthMode");
-            var onEnable = Require(AccessTools.DeclaredMethod(typeof(DecalProjector), "OnEnable"), "DecalProjector.OnEnable");
-            var onDisable = Require(AccessTools.DeclaredMethod(typeof(DecalProjector), "OnDisable"), "DecalProjector.OnDisable");
-            var initCamera = Require(AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "InitializeAdditionalCameraData"), "UniversalRenderPipeline.InitializeAdditionalCameraData");
-            var needsColor = Require(AccessTools.DeclaredMethod(typeof(UniversalRenderer), "RequiresIntermediateColorTexture"), "UniversalRenderer.RequiresIntermediateColorTexture");
+            MethodInfo onEnable = Require(AccessTools.DeclaredMethod(typeof(DecalProjector), "OnEnable"), "DecalProjector.OnEnable");
+            MethodInfo onDisable = Require(AccessTools.DeclaredMethod(typeof(DecalProjector), "OnDisable"), "DecalProjector.OnDisable");
+            MethodInfo initCamera = Require(AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "InitializeAdditionalCameraData"), "UniversalRenderPipeline.InitializeAdditionalCameraData");
+            MethodInfo needsColor = Require(AccessTools.DeclaredMethod(typeof(UniversalRenderer), "RequiresIntermediateColorTexture"), "UniversalRenderer.RequiresIntermediateColorTexture");
 
             harmony.Patch(onEnable, postfix: new HarmonyMethod(typeof(DecalPrepass), nameof(DecalEnabled)));
             harmony.Patch(onDisable, postfix: new HarmonyMethod(typeof(DecalPrepass), nameof(DecalDisabled)));
@@ -79,7 +80,7 @@ internal static class DecalPrepass
         }
 
         Live.Clear();
-        foreach (var decal in UnityEngine.Object.FindObjectsOfType<DecalProjector>())
+        foreach (DecalProjector decal in UnityEngine.Object.FindObjectsOfType<DecalProjector>())
             if (decal.isActiveAndEnabled)
                 Live.Add(decal);
 
@@ -132,7 +133,7 @@ internal static class DecalPrepass
         {
             Hotkey.EnsureExists();
             FindFeature();
-            var skip = feature != null && (Mode == DecalMode.Skip || (Mode == DecalMode.Auto && !AnyDecalInUse()));
+            bool skip = feature != null && (Mode == DecalMode.Skip || (Mode == DecalMode.Auto && !AnyDecalInUse()));
             if (skip != skipping)
                 Switch(skip);
             if (skipping)
@@ -151,7 +152,7 @@ internal static class DecalPrepass
     // culling tests the decals themselves.
     private static bool AnyDecalInUse()
     {
-        foreach (var decal in Live)
+        foreach (DecalProjector decal in Live)
             if (GpuCulling.Running ? GpuCulling.IsDecalVisible(decal) : !IsRoomHidden(decal))
                 return true;
         return false;
@@ -160,7 +161,7 @@ internal static class DecalPrepass
     private static bool IsRoomHidden(DecalProjector decal)
     {
         decal.GetComponentsInParent(true, gates);
-        foreach (var gate in gates)
+        foreach (BgRenderGate gate in gates)
             if (gate.IsHidden)
                 return true;
         return false;
@@ -168,9 +169,9 @@ internal static class DecalPrepass
 
     private static void FindFeature()
     {
-        var current = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset asset ? asset.scriptableRenderer : null;
+        ScriptableRenderer current = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset asset ? asset.scriptableRenderer : null;
         // A feature that Unity destroyed compares equal to null without being null: look again then.
-        var featureDestroyed = feature is not null && feature == null;
+        bool featureDestroyed = feature is not null && feature == null;
         if (ReferenceEquals(current, renderer) && !featureDestroyed)
             return;
 
@@ -182,7 +183,7 @@ internal static class DecalPrepass
         if (current is not UniversalRenderer)
             return;
 
-        foreach (var candidate in (List<ScriptableRendererFeature>)rendererFeatures.GetValue(current))
+        foreach (ScriptableRendererFeature candidate in (List<ScriptableRendererFeature>)rendererFeatures.GetValue(current))
             if (candidate != null && candidate.isActive && candidate.GetType().Name == "DecalRendererFeature")
                 feature = candidate;
         log.LogInfo(feature != null ? "Found the decal feature" : "This renderer has no active decal feature, nothing to do");
@@ -198,7 +199,7 @@ internal static class DecalPrepass
             Shader.DisableKeyword(Keyword);
         log.LogInfo($"Prepass {(skip ? "skipped" : "on")} (mode {Mode}, {Live.Count} live decals)");
         if (!skip)
-            foreach (var decal in Live)
+            foreach (DecalProjector decal in Live)
                 log.LogInfo($"  decal{(IsRoomHidden(decal) ? " (room hidden)" : "")}: {PathOf(decal.transform)} at {decal.transform.position}");
     }
 
@@ -229,7 +230,7 @@ internal static class DecalPrepass
             return;
         // The prepass gave every camera a depth texture, including those with the option turned off.
         cameraData.requiresDepthTexture = true;
-        var target = cameraData.cameraTargetDescriptor;
+        RenderTextureDescriptor target = cameraData.cameraTargetDescriptor;
         if (EnsureStandIns(target.width, target.height))
             BindStandIns();
     }
@@ -253,7 +254,7 @@ internal static class DecalPrepass
         decalTextures ??= Require(AccessTools.Property(decalPass.FieldType, "dBufferColorHandles"), "DBufferRenderPass.dBufferColorHandles");
         if (decalPass.GetValue(feature) is not { } pass)
             return;
-        foreach (var texture in (RTHandle[])decalTextures.GetValue(pass))
+        foreach (RTHandle texture in (RTHandle[])decalTextures.GetValue(pass))
             if (texture?.rt != null)
                 commands.SetGlobalTexture(texture.name, texture.nameID);
     }
@@ -282,14 +283,14 @@ internal static class DecalPrepass
 
     private static Texture2D CreateSolid(string name, int width, int height, Color32 color)
     {
-        var texture = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false, linear: true)
+        Texture2D texture = new(width, height, TextureFormat.RGBA32, mipChain: false, linear: true)
         {
             name = name,
             filterMode = FilterMode.Point,
             hideFlags = HideFlags.HideAndDontSave,
         };
-        var pixels = texture.GetPixelData<Color32>(0);
-        for (var i = 0; i < pixels.Length; i++)
+        NativeArray<Color32> pixels = texture.GetPixelData<Color32>(0);
+        for (int i = 0; i < pixels.Length; i++)
             pixels[i] = color;
         texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
         return texture;
