@@ -25,10 +25,10 @@ internal struct CullingStats
 ///  - ShadowOnly: the object is hidden, but what its shadow can fall on is not.
 ///  - Off: neither can be seen.
 ///
-/// The test only speaks for the main camera. Before any other camera renders, a mirror's for example, whatever is in
-/// its view is shown again.
+/// The test only speaks for the main camera. Before any other camera renders, whatever is in its view is shown again.
+/// Mirrors in the image have tests of their own, see ViewCulling.cs.
 /// </summary>
-internal static unsafe class GpuCulling
+internal static unsafe partial class GpuCulling
 {
     private const int StillPerFrame = 400, HiddenPerFrame = 200, MovingPerFrame = 600; // bounds read per frame, about 1 us each
     private const int StillAfter = 60; // reads without movement
@@ -61,6 +61,9 @@ internal static unsafe class GpuCulling
         public int Flickers; // since the last log line
         public byte HiddenBy; // the result that hid it
         public DepthTests.Box HiddenBox; // and what was tested
+        public MeshFilter Filter; // from here on for ViewCulling.cs
+        public DepthTests.Content Content;
+        public int ContentFrame = -1;
         public bool Mover; // a door, an elevator or something animated: read every frame even while it stands still
     }
 
@@ -134,6 +137,7 @@ internal static unsafe class GpuCulling
         lightPass ??= new LightPass { renderPassEvent = RenderPassEvent.AfterRendering };
         GameCulling.Install(owner.Harmony);
         DepthTests.Add(tester);
+        InstallViews();
         HiddenRenderers.Revealing = Reveal;
         Cameras.BeforeCulling = BeforeCamera;
         RenderPipelineManager.beginContextRendering += BeforeRender;
@@ -146,6 +150,7 @@ internal static unsafe class GpuCulling
         Cameras.BeforeCulling = null;
         HiddenRenderers.Revealing = null;
         DepthTests.Remove(tester);
+        UninstallViews();
         Stop();
     }
 
@@ -183,6 +188,7 @@ internal static unsafe class GpuCulling
     {
         HideAgain();
         ShowAll();
+        viewStates.Clear();
         shadowLights.Clear();
         validFrom = Time.frameCount + 1;
         GameCulling.Release();
@@ -843,13 +849,14 @@ internal static unsafe class GpuCulling
         string text = $"hidden {stats.HiddenDraws} of {stats.InViewDraws} background draws in view ({stats.Hidden}/{stats.InView} objects), " +
             $"{stats.ShadowsOff} shadow casters off, NPCs hidden {stats.NpcsHidden}/{stats.Npcs}, {stats.Objects} objects, {stats.Moving} moving, " +
             $"hidden +{hides}, shown +{shows} ({late} late on screen, {turned} in time after a turn), {unanswered} times without results, " +
-            $"{(float)revealedObjects / perFrame:0} objects/frame back for other views, CPU {cpuMs / perFrame:0.00} ms/frame";
+            $"{(float)revealedObjects / perFrame:0} objects/frame back for other views, CPU {cpuMs / perFrame:0.00} ms/frame{DescribeViewsAndReset(perFrame)}";
         ResetCounts();
         return text;
     }
 
     public static void ResetCounts()
     {
+        ResetViewCounts();
         revealedObjects = 0;
         hides = shows = late = turned = unanswered = 0;
         cpuMs = 0;

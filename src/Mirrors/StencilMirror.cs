@@ -36,6 +36,9 @@ internal static unsafe class StencilMirror
     private const int SkyMargin = 1; // pixels around a mirror
     private const float SkyStep = 65536; // how much farther each sky is than the one around it, about 0.6 % of its depth
 
+    private const int OutlineLevels = 2; // deeper than this, outlines are thinner than a quarter of a pixel
+    private const float NoNearPlane = 1e9f;
+
     // Same as in mirror.cpp, which explains them.
     private enum Step { Mark, Clear, Restore, Paint, Count }
 
@@ -64,6 +67,7 @@ internal static unsafe class StencilMirror
     private static readonly int hairMask = Shader.PropertyToID("_HairOwnerMaskEnabled");
     private static readonly int passData = Shader.PropertyToID("_DrawObjectPassData");
     private static readonly int alphaToMask = Shader.PropertyToID("_AlphaToMaskAvailable");
+    private static readonly int projectionParams = Shader.PropertyToID("_ProjectionParams");
     private static readonly int[] viewDependent = [occlusionCut, faceOverdraw, hairMask];
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
 
@@ -85,6 +89,7 @@ internal static unsafe class StencilMirror
     private static HashSet<Mirror_2DandOculus> chosen;
     private static int frame;
     private static bool planned;
+    private static ViewCuller culler; // for this frame, if there is one
 
     // One target for each mirror of a frame that has a tint. Used again in the next frame, for whichever mirror.
     private static readonly List<(RenderTexture Texture, IntPtr View)> tintTargets = [];
@@ -345,8 +350,11 @@ internal static unsafe class StencilMirror
         else
         {
             MirrorLights.Begin(main.lightData);
-            for (int i = 0; i < MirrorTree.Drawn.Count; i++)
-                Cull(context, MirrorTree.Drawn[i], i, main);
+            culler = ViewCuller.Current is { Enabled: true } current ? current : null;
+            culler?.Begin();
+            foreach (MirrorNode node in MirrorTree.Drawn)
+                Cull(context, node, main);
+            culler?.End();
             MirrorViews.ShowSurfaces();
             MirrorLights.Upload(commands, renderer);
 
@@ -359,6 +367,7 @@ internal static unsafe class StencilMirror
             RenderTextureDescriptor size = main.cameraData.cameraTargetDescriptor;
             DecalTextures.HideDecals(commands, renderer, size.width, size.height);
             DrawMirrors(context, commands, MirrorTree.Roots, ref main, 0);
+            culler?.Finish(commands);
             for (int i = 0; i < before.Length; i++)
                 commands.SetGlobalFloat(viewDependent[i], before[i]);
             DecalTextures.ShowDecals(commands, renderer);
@@ -371,10 +380,10 @@ internal static unsafe class StencilMirror
 
     // The main camera has been culled already. What is switched on now is only for the mirrors, and stays on until
     // everything has been submitted.
-    private static void Cull(ScriptableRenderContext context, MirrorNode node, int index, in RenderingData main)
+    private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData main)
     {
         Camera screen = main.cameraData.camera;
-        Camera camera = MirrorViews.SetUpCamera(-1 - index, node.Mirror, node.View, screen);
+        Camera camera = MirrorViews.SetUpCamera(-1 - node.Index, node.Mirror, node.View, screen);
         camera.targetTexture = screen.targetTexture; // for its size
         camera.cullingMatrix = MirrorMath.Cropped(node.View);
         node.Camera = camera;
@@ -390,7 +399,18 @@ internal static unsafe class StencilMirror
         // The game registers the mirrors in the main camera's view itself.
         if (node.Depth > 1)
             NestedViews.Seen(node.Key, camera);
-        HiddenRenderers.Reveal(camera.cullingMask, node.Planes);
+        if (culler == null)
+            HiddenRenderers.Reveal(camera.cullingMask, node.Planes);
+        else
+            culler.Prepare(new InnerView
+            {
+                Key = node.Key,
+                Mask = camera.cullingMask,
+                Planes = node.Planes,
+                ViewProjection = cameraData.GetGPUProjectionMatrix() * cameraData.GetViewMatrix(),
+                Area = PixelsOf(CanLimit(cameraData) ? node.View.Window : MirrorView.FullWindow, cameraData, SkyMargin),
+                Mark = MarkOf(node),
+            });
         MirrorViews.HideSurfaces(node.Children, node.Mirror);
         if (!camera.TryGetCullingParameters(out ScriptableCullingParameters parameters))
             throw new InvalidOperationException("no culling parameters for a mirror's camera");
@@ -448,9 +468,8 @@ internal static unsafe class StencilMirror
         Flush(context, commands);
         SortingCriteria opaqueOrder = data.cameraData.defaultOpaqueSortFlags;
         DrawObjects(context, node, litTags, opaqueOrder, parts.Opaque);
-        foreach ((List<ShaderTagId> tags, FilteringSettings filter, bool transparent) in parts.Outlines)
-            if (!transparent)
-                DrawObjects(context, node, tags, opaqueOrder, filter);
+        if (node.Depth <= OutlineLevels)
+            DrawOutlines(context, commands, node, parts, opaqueOrder, ofTransparent: false);
 
         if (HasSky(node.Camera))
         {
@@ -471,16 +490,40 @@ internal static unsafe class StencilMirror
                 commands.DisableScissorRect();
         }
         DrawMirrors(context, commands, node.Children, ref data, node.Depth);
+        // With the surfaces of those mirrors, and with everything in the view that can hide something.
+        culler?.Test(commands, node.Index);
 
         SetView(commands, renderer, node);
         commands.SetGlobalVector(passData, default);
         commands.SetGlobalFloat(alphaToMask, 0);
         Flush(context, commands);
-        foreach ((List<ShaderTagId> tags, FilteringSettings filter, bool transparent) in parts.Outlines)
-            if (transparent)
-                DrawObjects(context, node, tags, SortingCriteria.CommonTransparent, filter);
+        // At every depth: these are also the back sides of hair.
+        DrawOutlines(context, commands, node, parts, SortingCriteria.CommonTransparent, ofTransparent: true);
         DrawObjects(context, node, litTags, SortingCriteria.CommonTransparent, parts.Transparent);
     }
+
+    // The shader takes the distance from the near plane as the width, up to a limit that is reached after 70 cm. In a mirror
+    // that plane is tilted, and the width is 0. Without one it is always at the limit.
+    private static void DrawOutlines(ScriptableRenderContext context, CommandBuffer commands, MirrorNode node, RendererParts parts, SortingCriteria order, bool ofTransparent)
+    {
+        ref CameraData cameraData = ref node.Data.cameraData;
+        bool hasWidth = node.Depth <= OutlineLevels;
+        float flip = cameraData.IsCameraProjectionMatrixFlipped() ? -1 : 1, far = cameraData.camera.farClipPlane;
+        if (hasWidth)
+        {
+            commands.SetGlobalVector(projectionParams, new Vector4(flip, NoNearPlane, far, 1 / far));
+            Flush(context, commands);
+        }
+        foreach ((List<ShaderTagId> tags, FilteringSettings filter, bool transparent) in parts.Outlines)
+            if (transparent == ofTransparent)
+                DrawObjects(context, node, tags, order, filter);
+        if (!hasWidth)
+            return;
+        commands.SetGlobalVector(projectionParams, new Vector4(flip, cameraData.camera.nearClipPlane, far, 1 / far));
+        Flush(context, commands);
+    }
+
+    private static int MarkOf(MirrorNode node) => 0x7F + node.Depth; // same as in mirror.cpp
 
     // Two reflections turn the triangles back the right way.
     private static bool IsFlipped(MirrorNode node) => node.Depth % 2 == 1;
@@ -516,7 +559,7 @@ internal static unsafe class StencilMirror
         DrawingSettings settings = RenderingUtils.CreateDrawingSettings(tags, ref node.Data, order);
         RenderStateBlock onlyMarked = new(RenderStateMask.Stencil)
         {
-            stencilReference = 0x7F + node.Depth, // same as in mirror.cpp
+            stencilReference = MarkOf(node),
             stencilState = new StencilState(true, 0xFF, 0, CompareFunction.Equal, StencilOp.Keep, StencilOp.Keep, StencilOp.Keep),
         };
         context.DrawRenderers(node.Data.cullResults, ref settings, ref filter, ref onlyMarked);

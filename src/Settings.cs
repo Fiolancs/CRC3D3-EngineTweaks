@@ -21,6 +21,8 @@ internal sealed class Settings(ConfigFile config)
         "Tests in a row, one per frame, that must not see an object before it is hidden.", new AcceptableValueRange<int>(1, 60)));
     public readonly ConfigEntry<float> MinPixels = config.Bind("Culling", "MinPixels", 3f, new ConfigDescription(
         "Objects smaller than this on screen are hidden too. 0 turns this off.", new AcceptableValueRange<float>(0f, 20f)));
+    public readonly ConfigEntry<bool> CullMirrors = config.Bind("Culling", "Mirrors", true,
+        "Also hide in each mirror what cannot be seen there. Off: mirrors draw everything in their view.");
     public readonly ConfigEntry<bool> CullShadows = config.Bind("Culling", "Shadows", true,
         "Also skip the shadow of a hidden object when nothing it could fall on is visible.");
 
@@ -59,6 +61,7 @@ internal sealed class Settings(ConfigFile config)
     {
         GpuCulling.HideAfter = HideAfter.Value;
         GpuCulling.MinPixels = MinPixels.Value;
+        GpuCulling.CullMirrors = CullMirrors.Value;
         GpuCulling.CullShadows = CullShadows.Value;
         GpuCulling.CharacterRadius = CharacterRadius.Value;
         GpuCulling.ShadowDrop = ShadowDrop.Value;

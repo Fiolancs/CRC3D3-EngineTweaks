@@ -20,6 +20,7 @@ internal sealed class MirrorNode
 
     // What is seen through it, if anything is drawn there. Otherwise the mirror looks switched off.
     public bool Drawn;
+    public int Index; // in MirrorTree.Drawn
     public MirrorView View;
     public Vector4[] Planes;
     public Camera Camera;
@@ -84,6 +85,7 @@ internal static class MirrorTree
                 continue;
             }
             budget--;
+            node.Index = Drawn.Count;
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
             node.View = MirrorViews.Through(from, node.Mirror, node.Window, node.Outline, node.Corners);

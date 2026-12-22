@@ -125,6 +125,8 @@ internal sealed class ConfigWindow : MonoBehaviour
                 Row("Objects hidden", $"{stats.Hidden} of {stats.InView} in view");
             else if (Mods.Culling.Works)
                 GUILayout.Label("Now: the game's, no world or main camera");
+            if (settings.Mirrors.Value)
+                Toggle(settings.CullMirrors, $"Also inside mirrors: {GpuCulling.InMirrors.Hidden} of {GpuCulling.InMirrors.Objects} hidden");
             if (tune)
                 DrawCullingTuning();
         }
