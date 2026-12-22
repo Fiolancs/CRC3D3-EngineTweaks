@@ -26,7 +26,7 @@ constexpr uint32_t Capacity = 65536, TileShift = 2;
 
 struct Box { float center[3], extents[3]; }; // a negative extents[0] is a sphere of that radius
 
-// Lights that cast shadows. The same layout as in GpuCulling.cs.
+// Lights that cast shadows. The same layout as in DepthTests.cs.
 struct Lights
 {
     float directions[4][4]; // xyz

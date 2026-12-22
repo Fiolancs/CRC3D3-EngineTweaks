@@ -1,9 +1,7 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Bg.OcclusionCulling;
-using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
 
@@ -20,10 +18,6 @@ internal static class GameCulling
     // The game waits 5 seconds before it hides an NPC.
     private const float NpcHideDelay = 0.25f;
 
-    private static readonly HashSet<Renderer> forcedOff = [];
-    private static ManualLogSource log;
-    private static IDictionary gateSlots;
-    private static FieldInfo slotRenderer, slotHidden;
     private static FieldInfo worldRoot, groups, activeStates, hideTimers, previousIds, npcDelay;
     private static FieldInfo visibleNpcs, npcTransforms;
     private static OcclusionCullingMgr replaced;
@@ -31,13 +25,8 @@ internal static class GameCulling
 
     public static bool Active { get; private set; }
 
-    public static void Install(Harmony harmony, ManualLogSource logger)
+    public static void Install(Harmony harmony)
     {
-        log = logger;
-        Type slot = AccessTools.Inner(typeof(BgRenderGate), "Slot") ?? throw new MissingMemberException("BgRenderGate.Slot");
-        slotRenderer = Field(slot, "renderer");
-        slotHidden = Field(slot, "appliedHidden");
-        gateSlots = (IDictionary)Field(typeof(BgRenderGate), "s_slots").GetValue(null);
         worldRoot = Field(typeof(OcclusionCullingMgr), "m_originalRoot");
         groups = Field(typeof(OcclusionCullingMgr), "m_groupToOccludee");
         activeStates = Field(typeof(OcclusionCullingMgr), "m_lastActiveStates");
@@ -47,22 +36,17 @@ internal static class GameCulling
         visibleNpcs = Field(typeof(GPUOnlyRenderer), "m_visibleNPCIDs");
         npcTransforms = Field(typeof(GPUOnlyRenderer), "m_npcTransformBuffer");
 
-        Patch(harmony, typeof(GPUOnlyRenderer), "ShouldStartRendering", prefix: nameof(StartNative));
-        Patch(harmony, typeof(OcclusionCullingMgr), "OnIDsDetected", prefix: nameof(RoomsDetected));
-        Patch(harmony, typeof(OcclusionCullingMgr), "AddDetectionCallback", prefix: nameof(CallbackRequested));
-        Patch(harmony, typeof(BgRenderGate), "ApplyHidden", postfix: nameof(GateApplied));
+        Patch(harmony, typeof(GPUOnlyRenderer), "ShouldStartRendering", nameof(StartNative));
+        Patch(harmony, typeof(OcclusionCullingMgr), "OnIDsDetected", nameof(RoomsDetected));
+        Patch(harmony, typeof(OcclusionCullingMgr), "AddDetectionCallback", nameof(CallbackRequested));
     }
 
     private static FieldInfo Field(Type type, string name) =>
         AccessTools.Field(type, name) ?? throw new MissingFieldException(type.Name, name);
 
-    private static void Patch(Harmony harmony, Type type, string method, string prefix = null, string postfix = null)
-    {
-        MethodInfo target = AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method);
-        harmony.Patch(target,
-            prefix == null ? null : new HarmonyMethod(typeof(GameCulling), prefix),
-            postfix == null ? null : new HarmonyMethod(typeof(GameCulling), postfix));
-    }
+    private static void Patch(Harmony harmony, Type type, string method, string prefix) =>
+        harmony.Patch(AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method),
+            prefix: new HarmonyMethod(typeof(GameCulling), prefix));
 
     public static GameObject WorldRoot(OcclusionCullingMgr manager) =>
         manager != null ? (GameObject)worldRoot.GetValue(manager) : null;
@@ -92,7 +76,7 @@ internal static class GameCulling
                 shown++;
             states[pair.Key] = 1;
         }
-        log.LogInfo($"Game culling stopped, ours is in charge ({shown} rooms released)");
+        Feature.Log.LogInfo($"Game culling stopped, ours is in charge ({shown} rooms released)");
     }
 
     public static void Release()
@@ -110,7 +94,7 @@ internal static class GameCulling
         previous.Clear();
         foreach (int id in ((Dictionary<int, List<OccludeeGroup>>)groups.GetValue(manager)).Keys)
             previous.Add(id);
-        log.LogInfo("Game culling is in charge again");
+        Feature.Log.LogInfo("Game culling is in charge again");
     }
 
     private static bool StartNative(ref bool __result)
@@ -175,33 +159,5 @@ internal static class GameCulling
         for (int i = 0; i < native.NPCHighWater; i++)
             if (native.IsNPCSlotUsed(i) && !hidden.Contains(i))
                 visible.Add(i);
-    }
-
-    // ---- Sharing forceRenderingOff with the game's BgRenderGate ----
-
-    public static void ForceOff(Renderer renderer)
-    {
-        forcedOff.Add(renderer);
-        renderer.forceRenderingOff = true;
-    }
-
-    public static void StopForcingOff(Renderer renderer)
-    {
-        forcedOff.Remove(renderer);
-        if (renderer != null)
-            renderer.forceRenderingOff = IsHiddenByGate(renderer) || Mirrors.IsCovered(renderer);
-    }
-
-    /// <summary>Whether the culling or the game's gate wants a renderer off right now.</summary>
-    public static bool ShouldBeOff(Renderer renderer) => forcedOff.Contains(renderer) || IsHiddenByGate(renderer);
-
-    // The gate also hides by distance and for minigames, whoever does the occlusion culling.
-    private static bool IsHiddenByGate(Renderer renderer) =>
-        gateSlots[renderer] is { } slot && (bool)slotHidden.GetValue(slot);
-
-    private static void GateApplied(object slot)
-    {
-        if (forcedOff.Count > 0 && slotRenderer.GetValue(slot) is Renderer renderer && forcedOff.Contains(renderer) && renderer != null)
-            renderer.forceRenderingOff = true;
     }
 }

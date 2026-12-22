@@ -1,13 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.InteropServices;
-using BepInEx.Logging;
-using HarmonyLib;
+using System.Text;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -17,45 +13,37 @@ namespace CRC3D_RenderOptimize;
 
 internal struct CullingStats
 {
-    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, Npcs, NpcsHidden, FramesLate;
-    public float GpuMs;
+    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, Npcs, NpcsHidden;
 }
 
 /// <summary>
-/// Replaces the game's occlusion culling. Every frame, a compute shader (native/culling.hlsl) compares the
-/// bounding box of every background object with the depth buffer the main camera just rendered. The answer
-/// arrives about two frames later. An object then is in one of three states:
+/// Replaces the game's occlusion culling. Every frame, the bounding box of every background object is compared with
+/// what the main camera just rendered (see DepthTests). Two frames later an object is in one of three states:
 ///
 ///  - Visible: untouched. Unity still does its own frustum culling.
 ///  - ShadowOnly: the object is hidden, but what its shadow can fall on is not.
 ///  - Off: neither can be seen.
 ///
-/// The test only speaks for the main camera. While a mirror renders, whatever is in the mirror's part of the
-/// view is shown again (see Mirrors), and while any other camera renders, everything is.
+/// The test only speaks for the main camera. Before any other camera renders, a mirror's for example, whatever is in
+/// its view is shown again.
 /// </summary>
 internal static unsafe class GpuCulling
 {
-    private const string Library = "CRC3D_Culling.dll";
-    private const int PollEvent = 1000; // any ID that is not a slot
     private const int StillPerFrame = 400, HiddenPerFrame = 200, MovingPerFrame = 600; // bounds read per frame, about 1 us each
     private const int StillAfter = 60; // reads without movement
     private const int MaxHidesPerFrame = 2000;
     private const float ScanInterval = 30f, LoadingScanInterval = 5f;
-    private const float JumpDistance = 2f, JumpAngle = 25f;
     // Since the last result. The zone around the screen that the shader watches is about 8 degrees wide.
     private const float TurnDistance = 0.3f, TurnAngle = 4f;
     private const int MaxResultAge = 8; // frames
-    private const int MaxMirrorTests = 36; // of the 48 slots in culling.cpp, so that the main camera always gets one
-    private const int MaxDirections = 4, MaxSpheres = 16; // same as in culling.cpp
     private const int LightTimeout = 10; // frames
-    private const int Tiny = 16; // only hidden because of its size
     private const float MinParticleSize = 0.5f;
-    private const int MainCameraTimeout = 10; // frames
-    private const float DecalHold = 1f;
+    private const float StillDistance = 0.01f, StillTurn = 0.1f; // a camera that moved less since the test stands still
+    private const int MinFlickers = 3, MaxFlickerLines = 8;
 
     private const byte Visible = 0, ShadowOnly = 1, Off = 2;
     private const byte Casts = 1, Alive = 2;
-    private const int OnScreen = 1, Occluded = 2, NearScreen = 3; // 0: far off screen
+    private const int OnScreen = DepthTests.OnScreen, Occluded = DepthTests.Occluded, NearScreen = DepthTests.NearScreen;
 
     private sealed class Candidate
     {
@@ -69,6 +57,9 @@ internal static unsafe class GpuCulling
         public bool Gated, Moving, Shown;
         public bool IsMirror; // never hidden: a single quad, and it would come back too late
         public byte ShownAs; // instead of State, while Shown
+        public int Flickers; // since the last log line
+        public byte HiddenBy; // the result that hid it
+        public DepthTests.Box HiddenBox; // and what was tested
         public bool Mover; // a door, an elevator or something animated: read every frame even while it stands still
     }
 
@@ -76,228 +67,106 @@ internal static unsafe class GpuCulling
     private sealed class World
     {
         public Candidate[] Items = [];
-        public Box[] Boxes = [];
+        public DepthTests.Box[] Boxes = []; // with room for those of others
         public byte[] Flags = [], Votes = [], Results = [];
         public byte[] Hidden = []; // 0: visible, 1: hidden, 2: hidden with its shadow
         public int Layers;
     }
 
-    private sealed class Test
+    private sealed class Request
     {
-        public int Id, Frame;
-        public Vector3 Position;
-        public Quaternion Rotation;
-        public World World; // null: only the mirrors in a mirror
-        public readonly List<long> Mirrors = [];
+        public World World;
         public readonly List<(int Slot, Bounds Bounds, bool IsPlane)> Npcs = []; // a plane is a mirror, otherwise a character
-        public readonly List<(DecalProjector Decal, Vector3 Center, float Radius)> Decals = [];
-        public readonly List<long> MainMirrors = []; // in the main camera's own view
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Box
-    {
-        public Vector3 Center, Extents;
-    }
-
-    /// <summary>All lights whose shadows matter. The same layout as in culling.cpp.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Lights
-    {
-        public fixed float Directions[4 * MaxDirections];
-        public fixed float Spheres[4 * MaxSpheres]; // center, range
-        public int DirectionCount, SphereCount;
-        public float Drop;
-    }
-
+    // Pointers, because Mono copies whole arrays element by element.
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate IntPtr GetPointerFunction();
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int GetIntFunction();
-
-    // Pointers, because Mono copies whole arrays element by element: 2.6 ms for the boxes.
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int SubmitFunction(Box* boxes, int count, ref Matrix4x4 viewProjection, Lights* lights,
-        float minPixels, IntPtr depth, int id);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int FetchFunction(uint* results, int capacity, out int id, out float gpuMs);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int FindInsideFunction(Box* boxes, byte* modes, int count, Vector4* planes, int planeCount, Lights* lights, int* found);
-
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr LoadLibraryW(string path);
-
-    [DllImport("kernel32", CharSet = CharSet.Ansi, ExactSpelling = true)]
-    private static extern IntPtr GetProcAddress(IntPtr library, string name);
+    private delegate int FindInsideFunction(DepthTests.Box* boxes, byte* modes, int count, Vector4* planes, int planeCount,
+        DepthTests.Lights* lights, int* found);
 
     private static readonly Dictionary<Renderer, Candidate> known = [];
     private static readonly List<Renderer> found = [];
     private static readonly Dictionary<Transform, bool> movers = []; // only during a scan
     private static readonly List<Material> materials = [];
     private static readonly List<Candidate> hidden = [], moving = [];
-    private static readonly Queue<Test> inFlight = [];
-    private static readonly Stack<Test> spare = [];
+    private static readonly Stack<Request> spare = [];
     private static readonly HashSet<int> hiddenNpcs = [];
-    private static readonly Dictionary<DecalProjector, float> decalSeen = [];
-    private static readonly HashSet<string> otherCameras = [];
     private static readonly Dictionary<Light, int> shadowLights = []; // and the frame they were last in a view
     private static readonly List<Light> oldLights = [];
     private static readonly List<Vector3> sunDirections = [];
     private static readonly List<Candidate> shown = [];
-    private static readonly List<Bounds> mirrorBounds = [];
-    private static readonly Box[] mirrorBoxes = new Box[64];
+    private static readonly List<Candidate> flickering = [];
     private static readonly Stopwatch watch = new();
+    private static readonly DepthTestUser tester = new(AddBoxes, Receive, Jumped, Fail);
 
-    private static FieldInfo depthTexture;
-    private static ManualLogSource log;
-    private static Harmony ownHarmony, mirrorHarmony;
-    private static TestPass pass, mirrorPass;
-    private static IntPtr renderEvent;
-    private static SubmitFunction submit;
-    private static FetchFunction fetch;
+    private static Feature self;
+    private static LightPass lightPass;
     private static FindInsideFunction findInside;
     private static int[] inside;
-    private static bool inMirror;
-    private static GetIntFunction takeError;
-    private static int capacity;
-    private static uint[] results;
 
     private static World world = new();
     private static OcclusionCullingMgr manager;
     private static float nextScan;
     private static int scans, stillCursor, hiddenCursor, movingCursor;
-    private static int mainFrame = -1000, validFrom;
-    private static int lastTestId;
-    private static float otherCameraTime = float.MinValue;
-    private static Lights lights;
-    private static int mirrorTests; // in flight
-    private static int resultFrame;
-    private static Vector3 lastPosition, resultPosition;
-    private static Quaternion lastRotation, resultRotation;
-    private static float lastFieldOfView, gpuMs;
-    private static int framesLate, npcCount;
+    private static int mainFrame = -1, validFrom, resultFrame;
+    private static DepthTests.Lights lights;
+    private static Vector3 resultPosition;
+    private static Quaternion resultRotation;
+    private static int npcCount;
 
     // Since the last log line.
-    private static int frames, tests, jumps;
     private static long revealedObjects;
     private static long hides, shows, late, turned, unanswered;
     private static double cpuMs;
 
-    public static bool Enabled, CullShadows;
+    public static bool CullShadows;
     public static int HideAfter;
     public static float MinPixels, CharacterRadius, ShadowDrop;
-    public static string Problem { get; private set; }
     public static bool Running => GameCulling.Active;
 
-    public static void Install(Harmony harmony, string folder, ManualLogSource logger)
+    public static void Install(Feature owner)
     {
-        log = logger;
-        Problem = null;
-        ownHarmony = harmony;
-        mirrorHarmony = new Harmony(harmony.Id + ".mirrors");
-        try
-        {
-            depthTexture = AccessTools.Field(typeof(UniversalRenderer), "m_DepthTexture") ?? throw new MissingFieldException("m_DepthTexture");
-            string path = Path.Combine(folder, Library);
-            if (!File.Exists(path))
-                throw new FileNotFoundException($"{Library} has to be next to the plugin, in {folder}");
-            IntPtr library = LoadLibraryW(path);
-            if (library == IntPtr.Zero)
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-
-            // Earlier versions had the same file name with other parameters.
-            if (GetProcAddress(library, "CullGetVersion") == IntPtr.Zero || Load<GetIntFunction>(library, "CullGetVersion")() != 7)
-                throw new InvalidOperationException($"{Library} is from another version, copy both files");
-            renderEvent = Load<GetPointerFunction>(library, "CullGetRenderEvent")();
-            submit = Load<SubmitFunction>(library, "CullSubmit");
-            fetch = Load<FetchFunction>(library, "CullFetch");
-            findInside = Load<FindInsideFunction>(library, "CullFindInside");
-            takeError = Load<GetIntFunction>(library, "CullTakeError");
-            capacity = Load<GetIntFunction>(library, "CullGetCapacity")();
-            results = new uint[capacity];
-            inside = new int[capacity];
-
-            GameCulling.Install(harmony, logger);
-            // Private, but every camera goes through it, including the mirrors, which raise no camera events.
-            MethodInfo render = AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "RenderSingleCamera",
-                [typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()]) ?? throw new MissingMethodException("RenderSingleCamera");
-            Mirrors.Install(mirrorHarmony, logger);
-            StencilMirrors.Install(library, logger);
-            harmony.Patch(render, new HarmonyMethod(typeof(GpuCulling), nameof(BeforeCamera)), new HarmonyMethod(typeof(GpuCulling), nameof(AfterCamera)));
-        }
-        catch (Exception exception)
-        {
-            harmony.UnpatchSelf();
-            Mirrors.Uninstall(mirrorHarmony);
-            StencilMirrors.Uninstall();
-            Problem = exception.Message;
-            log.LogError($"GPU culling is off, the game's own keeps running: {exception}");
-            return;
-        }
-        // URP has copied the depth of all opaque objects by then.
-        pass = new TestPass(RenderPassEvent.BeforeRenderingTransparents);
-        // Unity may forget that triangles are flipped when it runs a plugin event, and mirrors depend on that.
-        // So only when the mirror is finished.
-        mirrorPass = new TestPass(RenderPassEvent.AfterRendering + 10);
+        self = owner;
+        DepthTests.Require();
+        findInside = Native.Load<FindInsideFunction>("CullFindInside");
+        inside ??= new int[DepthTests.Capacity];
+        lightPass ??= new LightPass { renderPassEvent = RenderPassEvent.AfterRendering };
+        GameCulling.Install(owner.Harmony);
+        DepthTests.Add(tester);
+        HiddenRenderers.Revealing = Reveal;
+        Cameras.BeforeCulling = BeforeCamera;
         RenderPipelineManager.beginContextRendering += BeforeRender;
-        log.LogInfo("GPU culling loaded");
     }
 
-    /// <summary>Gives everything back to the game and removes all patches. Install starts it again.</summary>
+    /// <summary>Gives everything back to the game. Install starts it again.</summary>
     public static void Uninstall()
     {
         RenderPipelineManager.beginContextRendering -= BeforeRender;
-        try
-        {
-            Stop();
-        }
-        finally
-        {
-            ownHarmony.UnpatchSelf();
-            Mirrors.Uninstall(mirrorHarmony);
-            StencilMirrors.Uninstall();
-        }
-    }
-
-    internal static T Load<T>(IntPtr library, string name) where T : Delegate
-    {
-        IntPtr address = GetProcAddress(library, name);
-        return address != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<T>(address) : throw new MissingMethodException(Library, name);
+        Cameras.BeforeCulling = null;
+        HiddenRenderers.Revealing = null;
+        DepthTests.Remove(tester);
+        Stop();
     }
 
     private static void Fail(string reason)
     {
-        Problem = reason;
-        log.LogError($"GPU culling is off until restart, the game's own takes over: {reason}");
+        self.Fail(reason);
         try
         {
             Stop();
         }
         catch (Exception exception)
         {
-            log.LogError(exception);
+            Feature.Log.LogError(exception);
         }
     }
 
     // ---- Cameras ----
 
+    // The game's culling handles all cameras, so let it when the main one is not there.
     private static void BeforeRender(ScriptableRenderContext context, List<Camera> cameras)
     {
-        CheckMainCamera();
-        if (!Running)
-            return;
-        foreach (Camera camera in cameras)
-            if (IsMain(camera))
-                Mirrors.Choose(camera);
-    }
-
-    // Minigames can render without the main camera. The game's culling handles all cameras, so let it.
-    private static void CheckMainCamera()
-    {
-        if (!Running || (Enabled && Time.frameCount - mainFrame <= MainCameraTimeout))
+        if (!Running || Cameras.IsMainActive)
             return;
         try
         {
@@ -313,49 +182,28 @@ internal static unsafe class GpuCulling
     {
         HideAgain();
         ShowAll();
-        inFlight.Clear();
-        mirrorTests = 0;
         shadowLights.Clear();
-        decalSeen.Clear();
-        Mirrors.Forget();
         validFrom = Time.frameCount + 1;
         GameCulling.Release();
     }
 
-    public static bool IsMain(Camera camera)
-    {
-        CameraMain main = GameMain.MainCamera;
-        return main != null && main.camera == camera;
-    }
-
     // Right before Unity culls for this camera.
-    private static void BeforeCamera(ref CameraData cameraData)
+    private static void BeforeCamera(ref CameraData cameraData, Vector4[] planes)
     {
-        if (Problem != null || !Enabled)
+        if (!self.Works)
             return;
         watch.Restart();
         try
         {
-            Camera camera = cameraData.camera;
-            inMirror = false;
-            if (IsMain(camera))
+            if (planes == null)
             {
                 HideAgain();
                 BeforeMain(ref cameraData);
-                StencilMirrors.BeforeMain(ref cameraData);
             }
-            else if (Running && Mirrors.Prepare(ref cameraData, out Vector4[] planes))
+            else if (Running && (cameraData.camera.cullingMask & world.Layers) != 0)
             {
-                inMirror = true;
-                Reveal(camera.cullingMask, planes);
-                cameraData.renderer.EnqueuePass(mirrorPass);
-            }
-            else if (Running && (camera.cullingMask & world.Layers) != 0)
-            {
-                otherCameraTime = Time.unscaledTime;
-                if (otherCameras.Add(camera.name))
-                    log.LogInfo($"Camera '{camera.name}' also sees the background, showing everything while it renders");
-                Reveal(camera.cullingMask, null);
+                Reveal(cameraData.camera.cullingMask, planes, onlyShadows: false);
+                cameraData.renderer.EnqueuePass(lightPass);
             }
         }
         catch (Exception exception)
@@ -365,16 +213,7 @@ internal static unsafe class GpuCulling
         CountTime();
     }
 
-    private static void AfterCamera()
-    {
-        // The next view is often another mirror that needs the same objects. The main camera hides them again.
-        if (shown.Count == 0 || inMirror)
-            return;
-        watch.Restart();
-        HideAgain();
-        CountTime();
-    }
-
+    // What was shown for other cameras stays until the main one: the next view is often another mirror that needs the same.
     private static void HideAgain()
     {
         foreach (Candidate candidate in shown)
@@ -386,44 +225,34 @@ internal static unsafe class GpuCulling
         shown.Clear();
     }
 
-    // Everything the camera could see. For mirrors that is little, and known exactly: these are this frame's planes.
-    public static void Reveal(int mask, Vector4[] planes)
+    // Everything that reaches into a view, now and not two frames ago. Or only the shadows that do.
+    private static void Reveal(int mask, Vector4[] planes, bool onlyShadows)
     {
-        if (planes == null)
-        {
-            foreach (Candidate candidate in hidden)
-                Reveal(candidate, mask);
+        if (!Running)
             return;
-        }
-        int count = FindInside(planes);
-        for (int i = 0; i < count; i++)
-            Reveal(world.Items[inside[i]], mask);
-    }
-
-    /// <summary>Switches on the shadows that fall into the planes, but not the objects, until the camera is done.</summary>
-    public static void RevealShadows(Vector4[] planes)
-    {
         int count = FindInside(planes);
         for (int i = 0; i < count; i++)
         {
             Candidate candidate = world.Items[inside[i]];
-            if (candidate.ShadowMode != ShadowCastingMode.Off)
-                Reveal(candidate, ~0, ShadowOnly);
+            if (!onlyShadows)
+                Reveal(candidate, mask, Visible);
+            else if (candidate.ShadowMode != ShadowCastingMode.Off)
+                Reveal(candidate, mask, ShadowOnly);
         }
     }
 
     // The hidden objects that reach into the planes, themselves or with a shadow, as indices in `inside`.
     private static int FindInside(Vector4[] planes)
     {
-        fixed (Box* boxes = world.Boxes)
+        fixed (DepthTests.Box* boxes = world.Boxes)
         fixed (byte* modes = world.Hidden)
         fixed (Vector4* first = planes)
-        fixed (Lights* all = &lights)
+        fixed (DepthTests.Lights* all = &lights)
         fixed (int* found = inside)
             return findInside(boxes, modes, world.Items.Length, first, planes.Length, all, found);
     }
 
-    private static void Reveal(Candidate candidate, int mask, byte state = Visible)
+    private static void Reveal(Candidate candidate, int mask, byte state)
     {
         if ((candidate.Shown ? candidate.ShownAs : candidate.State) <= state || (mask & (1 << candidate.Layer)) == 0 || candidate.Renderer == null)
             return;
@@ -441,51 +270,18 @@ internal static unsafe class GpuCulling
     private static void BeforeMain(ref CameraData cameraData)
     {
         // Screenshots render the main camera again within the frame.
-        if (mainFrame == Time.frameCount || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11)
+        if (mainFrame == Time.frameCount)
             return;
-        int error = takeError();
-        if (error != 0)
+        mainFrame = Time.frameCount;
+        if (DepthTests.Problem != null)
         {
-            Fail(error < 0 ? $"cannot read depth format {-error}" : $"Direct3D call failed at culling.cpp:{error}");
+            Fail(DepthTests.Problem);
             return;
         }
-        frames++;
-        mainFrame = Time.frameCount;
         UpdateWorld();
         if (world.Items.Length == 0)
             return;
         GameCulling.Replace(manager);
-        CheckJump(cameraData.camera);
-        while (true)
-        {
-            int received, id;
-            float time;
-            fixed (uint* target = results)
-                received = fetch(target, results.Length, out id, out time);
-            if (received == 0)
-                break;
-            while (inFlight.Count > 0 && inFlight.Peek().Id < id)
-                Recycle(TakeOldest());
-            if (inFlight.Count == 0 || inFlight.Peek().Id != id)
-                continue;
-            Test test = TakeOldest();
-            // Results from before a camera jump, a mode change or a rescan mean nothing now.
-            if (test.Frame >= validFrom)
-            {
-                for (int i = 0; i < test.Mirrors.Count; i++)
-                    Mirrors.SetTested(test.Mirrors[i], (results[i] & 3) != Occluded);
-                if (test.World != null && ReferenceEquals(test.World, world))
-                {
-                    gpuMs = time;
-                    framesLate = Time.frameCount - test.Frame;
-                    resultFrame = Time.frameCount;
-                    resultPosition = test.Position;
-                    resultRotation = test.Rotation;
-                    Evaluate(test);
-                }
-            }
-            Recycle(test);
-        }
         RefreshBounds();
         if (hidden.Count > 0 && Time.frameCount - resultFrame > MaxResultAge)
         {
@@ -494,24 +290,15 @@ internal static unsafe class GpuCulling
             ShowAll();
         }
         RevealTurned(ref cameraData);
-        cameraData.renderer.EnqueuePass(pass);
-    }
-
-    private static Test TakeOldest()
-    {
-        Test test = inFlight.Dequeue();
-        if (test.World == null)
-            mirrorTests--;
-        return test;
     }
 
     // The results are from an earlier frame. What was off screen then may be in view after a fast turn.
     private static void RevealTurned(ref CameraData cameraData)
     {
-        if (hidden.Count == 0 || (Quaternion.Angle(lastRotation, resultRotation) < TurnAngle
-            && (lastPosition - resultPosition).sqrMagnitude < TurnDistance * TurnDistance))
+        if (hidden.Count == 0 || (Quaternion.Angle(DepthTests.Rotation, resultRotation) < TurnAngle
+            && (DepthTests.Position - resultPosition).sqrMagnitude < TurnDistance * TurnDistance))
             return;
-        int count = FindInside(MirrorMath.FrustumPlanes(cameraData.GetProjectionMatrix() * cameraData.GetViewMatrix()));
+        int count = FindInside(ViewMath.FrustumPlanes(cameraData.GetProjectionMatrix() * cameraData.GetViewMatrix()));
         for (int i = 0; i < count; i++)
         {
             int index = inside[i];
@@ -527,44 +314,15 @@ internal static unsafe class GpuCulling
         }
     }
 
-    // A test for the mirrors in a mirror's view, against the depth buffer of that view.
-    private static void SubmitMirror(ScriptableRenderContext context, ref RenderingData renderingData)
+    private static void Jumped()
     {
-        ref CameraData cameraData = ref renderingData.cameraData;
-        CollectLights(ref renderingData);
-        RenderTexture texture = DepthOf(ref cameraData);
-        // Mirrors that are not tested count as visible.
-        if (texture == null || mirrorTests >= MaxMirrorTests)
+        if (!Running)
             return;
-        Test test = NewTest();
-        mirrorBounds.Clear();
-        if (Mirrors.GetBoxesToTest(cameraData.camera, test.Mirrors, mirrorBounds) && mirrorBounds.Count <= mirrorBoxes.Length)
-        {
-            for (int i = 0; i < mirrorBounds.Count; i++)
-                mirrorBoxes[i] = new Box { Center = mirrorBounds[i].center, Extents = mirrorBounds[i].extents };
-            Send(context, ref cameraData, texture, test, mirrorBoxes, mirrorBounds.Count, withShadows: false, minPixels: 0);
-        }
-        else
-            Recycle(test);
-    }
-
-    private static void CheckJump(Camera camera)
-    {
-        camera.transform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
-        if ((position - lastPosition).sqrMagnitude > JumpDistance * JumpDistance || Quaternion.Angle(rotation, lastRotation) > JumpAngle
-            || Mathf.Abs(camera.fieldOfView - lastFieldOfView) > 10f)
-        {
-            jumps++;
-            validFrom = Time.frameCount;
-            resultFrame = Time.frameCount;
-            resultPosition = position;
-            resultRotation = rotation;
-            ShowAll();
-            Mirrors.Forget();
-        }
-        lastPosition = position;
-        lastRotation = rotation;
-        lastFieldOfView = camera.fieldOfView;
+        resultFrame = Time.frameCount;
+        resultPosition = DepthTests.Position;
+        resultRotation = DepthTests.Rotation;
+        HideAgain();
+        ShowAll();
     }
 
     // ---- Finding the background objects ----
@@ -619,7 +377,7 @@ internal static unsafe class GpuCulling
             else if (Inspect(candidate))
                 changed++;
             candidate.Scan = scans;
-            if (candidate.Draws > 0 && !candidate.IsMirror && list.Count < capacity - 2048)
+            if (candidate.Draws > 0 && !candidate.IsMirror && list.Count < DepthTests.Capacity - 2048)
                 list.Add(candidate);
             else
                 SetState(candidate, Visible); // Nobody would show it again.
@@ -639,8 +397,11 @@ internal static unsafe class GpuCulling
         Candidate[] items = list.ToArray();
         World next = new()
         {
-            Items = items, Boxes = new Box[capacity],
-            Flags = new byte[items.Length], Votes = new byte[items.Length], Results = new byte[items.Length],
+            Items = items,
+            Boxes = new DepthTests.Box[DepthTests.Capacity],
+            Flags = new byte[items.Length],
+            Votes = new byte[items.Length],
+            Results = new byte[items.Length],
             Hidden = new byte[items.Length],
         };
         world = next;
@@ -662,7 +423,7 @@ internal static unsafe class GpuCulling
             moving.Add(items[i]);
         }
         stillCursor = hiddenCursor = movingCursor = 0;
-        log.LogInfo($"GPU culling: {items.Length} background objects (+{added}, -{gone.Length}, {changed} changed, {items.Count(item => item.Mover)} that can move), scan took {timer.Elapsed.TotalMilliseconds:0} ms");
+        Feature.Log.LogInfo($"GPU culling: {items.Length} background objects (+{added}, -{gone.Length}, {changed} changed, {items.Count(item => item.Mover)} that can move), scan took {timer.Elapsed.TotalMilliseconds:0} ms");
         return added + changed > 0;
     }
 
@@ -754,7 +515,7 @@ internal static unsafe class GpuCulling
         }
 
         Bounds bounds = renderer.bounds;
-        ref Box box = ref world.Boxes[index];
+        ref DepthTests.Box box = ref world.Boxes[index];
         Vector3 travelled = Vector3.Max(Abs(bounds.center - candidate.Center), Abs(bounds.extents - candidate.Extents));
         candidate.Center = box.Center = bounds.center;
         candidate.Extents = bounds.extents;
@@ -779,104 +540,34 @@ internal static unsafe class GpuCulling
 
     // ---- Testing ----
 
-    private sealed class TestPass : ScriptableRenderPass
+    /// <summary>The lamps of other views: what casts their shadows is needed there.</summary>
+    private sealed class LightPass : ScriptableRenderPass
     {
-        public TestPass(RenderPassEvent when) => renderPassEvent = when;
-
         public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
         {
-            if (Problem != null || !Running)
-                return;
-            watch.Restart();
-            try
-            {
-                // Mirrors share the main camera's renderer.
-                if (IsMain(renderingData.cameraData.camera))
-                    Submit(context, ref renderingData);
-                else
-                    SubmitMirror(context, ref renderingData);
-            }
-            catch (Exception exception)
-            {
-                Fail(exception.ToString());
-            }
-            CountTime();
+            if (self.Works && Running)
+                CollectLights(ref renderingData);
         }
     }
 
-    private static RenderTexture DepthOf(ref CameraData cameraData) => ((RTHandle)depthTexture.GetValue(cameraData.renderer))?.rt;
-
-    private static void Submit(ScriptableRenderContext context, ref RenderingData renderingData)
+    private static object AddBoxes(DepthTests.BoxList boxes, ref RenderingData renderingData)
     {
-        ref CameraData cameraData = ref renderingData.cameraData;
+        if (!self.Works || !Running)
+            return null;
+        watch.Restart();
         CollectLights(ref renderingData);
         UpdateLights();
-        RenderTexture texture = DepthOf(ref cameraData);
-        if (texture == null)
-        {
-            Issue(context, PollEvent);
-            return;
-        }
-        Test test = NewTest();
-        test.World = world;
-        int count = world.Items.Length;
-        GameCulling.AddNpcs(test.Npcs, CharacterRadius);
+        Request request = spare.Count > 0 ? spare.Pop() : new Request();
+        request.World = world;
+        boxes.Lights = lights;
+        boxes.MinPixels = MinPixels;
+        boxes.Add(world.Boxes, world.Items.Length);
+        GameCulling.AddNpcs(request.Npcs, CharacterRadius);
         // A negative size makes it a sphere.
-        foreach ((int _, Bounds bounds, bool isPlane) in test.Npcs)
-            world.Boxes[count++] = new Box { Center = bounds.center, Extents = isPlane ? bounds.extents : -bounds.extents };
-        foreach (DecalProjector decal in DecalPrepass.Live)
-        {
-            if (decal == null || count >= capacity)
-                continue;
-            Transform place = decal.transform;
-            Vector3 scale = Abs(place.lossyScale);
-            float radius = (decal.size.magnitude * .5f + decal.pivot.magnitude) * Math.Max(1f, Math.Max(scale.x, Math.Max(scale.y, scale.z)));
-            Vector3 center = place.position;
-            test.Decals.Add((decal, center, radius));
-            world.Boxes[count++] = new Box { Center = center, Extents = Vector3.one * radius };
-        }
-        foreach ((long key, Bounds bounds) in Mirrors.MainBoxes)
-        {
-            if (count >= capacity)
-                break;
-            test.MainMirrors.Add(key);
-            world.Boxes[count++] = new Box { Center = bounds.center, Extents = bounds.extents };
-        }
-        Send(context, ref cameraData, texture, test, world.Boxes, count, withShadows: true, MinPixels);
-    }
-
-    private static void Send(ScriptableRenderContext context, ref CameraData cameraData, RenderTexture texture, Test test, Box[] boxes, int count,
-        bool withShadows, float minPixels)
-    {
-        test.Id = ++lastTestId;
-        test.Frame = Time.frameCount;
-        test.Position = lastPosition;
-        test.Rotation = lastRotation;
-        // Depending on the pass that wrote it, this is a real depth buffer or a color texture holding depth.
-        IntPtr pointer = texture.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.None
-            ? texture.GetNativeDepthBufferPtr() : texture.GetNativeTexturePtr();
-        Matrix4x4 viewProjection = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true) * cameraData.GetViewMatrix();
-        int slot;
-        fixed (Box* first = boxes)
-        fixed (Lights* all = &lights)
-            slot = submit(first, count, ref viewProjection, withShadows ? all : null, minPixels, pointer, test.Id);
-        if (slot >= 0)
-        {
-            inFlight.Enqueue(test);
-            if (test.World == null)
-                mirrorTests++;
-        }
-        else
-            Recycle(test);
-        Issue(context, slot >= 0 ? slot : PollEvent);
-    }
-
-    private static void Issue(ScriptableRenderContext context, int eventId)
-    {
-        CommandBuffer commands = CommandBufferPool.Get("GPU culling");
-        commands.IssuePluginEvent(renderEvent, eventId);
-        context.ExecuteCommandBuffer(commands);
-        CommandBufferPool.Release(commands);
+        foreach ((int _, Bounds bounds, bool isPlane) in request.Npcs)
+            boxes.Add(bounds.center, isPlane ? bounds.extents : -bounds.extents);
+        CountTime();
+        return request;
     }
 
     // Every light that casts shadows in this view: the sun, the game's own indoor light, which is a second
@@ -901,7 +592,7 @@ internal static unsafe class GpuCulling
 
     private static void UpdateLights()
     {
-        Lights next = default;
+        DepthTests.Lights next = default;
         next.Drop = ShadowDrop;
         oldLights.Clear();
         sunDirections.Clear();
@@ -918,12 +609,12 @@ internal static unsafe class GpuCulling
             Vector3 value = isSun ? light.transform.forward : light.transform.position;
             if (isSun)
                 sunDirections.Add(value);
-            if (isSun && next.DirectionCount < MaxDirections)
+            if (isSun && next.DirectionCount < DepthTests.MaxDirections)
             {
                 int at = 4 * next.DirectionCount++;
                 (next.Directions[at], next.Directions[at + 1], next.Directions[at + 2]) = (value.x, value.y, value.z);
             }
-            else if (!isSun && next.SphereCount < MaxSpheres)
+            else if (!isSun && next.SphereCount < DepthTests.MaxSpheres)
             {
                 int at = 4 * next.SphereCount++;
                 (next.Spheres[at], next.Spheres[at + 1], next.Spheres[at + 2], next.Spheres[at + 3]) = (value.x, value.y, value.z, light.range);
@@ -942,31 +633,39 @@ internal static unsafe class GpuCulling
         lights = next;
     }
 
-    private static Test NewTest() => spare.Count > 0 ? spare.Pop() : new Test();
-
-    private static void Recycle(Test test)
-    {
-        test.World = null;
-        test.Npcs.Clear();
-        test.Mirrors.Clear();
-        test.Decals.Clear();
-        test.MainMirrors.Clear();
-        spare.Push(test);
-    }
-
     // ---- Applying ----
 
-    private static void Evaluate(Test test)
+    private static void Receive(object given, DepthTests.Test test, uint[] results, int start)
     {
-        tests++;
+        Request request = (Request)given;
+        // Results from before a mode change or a rescan mean nothing now.
+        if (test != null && self.Works && Running && test.Frame >= validFrom && ReferenceEquals(request.World, world))
+        {
+            watch.Restart();
+            HideAgain();
+            resultFrame = Time.frameCount;
+            resultPosition = test.Position;
+            resultRotation = test.Rotation;
+            Evaluate(request, results, start);
+            CountTime();
+        }
+        request.World = null;
+        request.Npcs.Clear();
+        spare.Push(request);
+    }
+
+    private static void Evaluate(Request request, uint[] results, int start)
+    {
         Candidate[] items = world.Items;
         byte[] flags = world.Flags;
         byte[] votes = world.Votes;
         byte[] latest = world.Results;
         int budget = MaxHidesPerFrame;
+        bool still = (DepthTests.Position - resultPosition).sqrMagnitude < StillDistance * StillDistance
+            && Quaternion.Angle(DepthTests.Rotation, resultRotation) < StillTurn;
         for (int i = 0; i < items.Length; i++)
         {
-            byte result = (byte)results[i];
+            byte result = (byte)results[start + i];
             latest[i] = result;
             if ((flags[i] & Alive) == 0)
                 continue;
@@ -976,7 +675,7 @@ internal static unsafe class GpuCulling
                 continue;
             Candidate candidate = items[i];
             // The bounds of an effect say little about its size a moment later.
-            if ((result & Tiny) != 0 && candidate.Particles is not null)
+            if ((result & DepthTests.Tiny) != 0 && candidate.Particles is not null)
                 wanted = Visible;
             if (wanted <= candidate.State)
             {
@@ -985,7 +684,11 @@ internal static unsafe class GpuCulling
                 {
                     // It was already on screen when this was tested, so it was missing from the picture until now.
                     if ((result & 3) == OnScreen)
+                    {
                         late++;
+                        if (still && candidate.Flickers++ == 0)
+                            flickering.Add(candidate);
+                    }
                     SetState(candidate, wanted);
                 }
                 continue;
@@ -998,56 +701,35 @@ internal static unsafe class GpuCulling
                 continue;
             }
             budget--;
+            candidate.HiddenBy = result;
+            candidate.HiddenBox = world.Boxes[i];
             SetState(candidate, wanted);
             votes[i] = wanted;
         }
 
-        int next = items.Length;
+        int next = start + items.Length;
         hiddenNpcs.Clear();
-        npcCount = test.Npcs.Count;
-        Mirrors.ForgetOldViews();
-        // Nothing is known about other cameras than the main one and the mirrors.
-        bool otherCamera = Time.unscaledTime - otherCameraTime < 0.5f;
-        foreach ((int slot, Bounds bounds, bool isPlane) in test.Npcs)
+        npcCount = request.Npcs.Count;
+        foreach ((int slot, Bounds bounds, bool isPlane) in request.Npcs)
         {
             int result = (int)results[next++];
             int self = result & 3, shadow = result >> 2 & 3;
             bool hide = isPlane ? self is not (OnScreen or NearScreen)
-                : !otherCamera && StateFor(self, shadow, casts: true) == Off && !IsInMirror(bounds.center, bounds.extents.x);
+                : StateFor(self, shadow, casts: true) == Off && !IsInOtherView(bounds.center, bounds.extents.x);
             if (hide)
                 hiddenNpcs.Add(slot);
         }
         GameCulling.SetHiddenNpcs(hiddenNpcs);
-
-        foreach ((DecalProjector decal, Vector3 center, float radius) in test.Decals)
-        {
-            uint self = results[next++] & 3;
-            if (!DecalPrepass.Live.Contains(decal))
-                continue;
-            // The prepass is on or off for all cameras together.
-            if (otherCamera || self is OnScreen or NearScreen || Mirrors.Sees(center, radius))
-                decalSeen[decal] = Time.unscaledTime;
-            else if (!decalSeen.ContainsKey(decal))
-                decalSeen[decal] = float.MinValue;
-        }
-
-        foreach (long key in test.MainMirrors)
-        {
-            uint result = results[next++];
-            // Off screen says nothing about what is in front of it.
-            if ((result & 3) is OnScreen or Occluded)
-                Mirrors.SetTested(key, (result & 3) == OnScreen || (result & Tiny) != 0);
-        }
     }
 
     // A character, or one of its shadows.
-    private static bool IsInMirror(Vector3 center, float radius)
+    private static bool IsInOtherView(Vector3 center, float radius)
     {
-        if (Mirrors.Sees(center, radius))
+        if (Cameras.OthersSee(center, radius, world.Layers))
             return true;
         foreach (Vector3 light in sunDirections)
             // As long as in culling.hlsl.
-            if (Mirrors.Sees(center, radius, light * Math.Min((2 * radius + ShadowDrop) / Math.Max(Math.Abs(light.y), .05f), 300)))
+            if (Cameras.OthersSee(center, radius, world.Layers, light * Math.Min((2 * radius + ShadowDrop) / Math.Max(Math.Abs(light.y), .05f), 300)))
                 return true;
         return false;
     }
@@ -1078,7 +760,7 @@ internal static unsafe class GpuCulling
             Write(candidate, state, from: candidate.State);
         }
         else if (candidate.State == Off)
-            GameCulling.StopForcingOff(candidate.Renderer);
+            HiddenRenderers.Show(candidate.Renderer);
         candidate.State = state;
         if (candidate.Index < world.Hidden.Length)
             world.Hidden[candidate.Index] = HiddenMode(candidate);
@@ -1105,11 +787,11 @@ internal static unsafe class GpuCulling
         Renderer renderer = candidate.Renderer;
         if (state == Off)
         {
-            GameCulling.ForceOff(renderer);
+            HiddenRenderers.Hide(renderer);
             return;
         }
         if (from != Visible && from != ShadowOnly)
-            GameCulling.StopForcingOff(renderer);
+            HiddenRenderers.Show(renderer);
         if (candidate.ShadowMode != ShadowCastingMode.Off)
             renderer.shadowCastingMode = state == ShadowOnly ? ShadowCastingMode.ShadowsOnly : candidate.ShadowMode;
     }
@@ -1125,19 +807,15 @@ internal static unsafe class GpuCulling
 
     // ---- For the rest of the plugin ----
 
-    /// <summary>Whether a decal is, or was moments ago, on screen. True as long as nothing is known.</summary>
-    public static bool IsDecalVisible(DecalProjector decal) =>
-        !decalSeen.TryGetValue(decal, out float seen) || Time.unscaledTime - seen < DecalHold;
-
-    /// <summary>What was known about a decal means nothing once it was switched off.</summary>
-    public static void ForgetDecal(DecalProjector decal) => decalSeen.Remove(decal);
-
     // Walks every object, so not for every frame.
     public static CullingStats GetStats()
     {
         CullingStats stats = new()
         {
-            Objects = world.Items.Length, Moving = moving.Count, Npcs = npcCount, NpcsHidden = hiddenNpcs.Count, GpuMs = gpuMs, FramesLate = framesLate,
+            Objects = world.Items.Length,
+            Moving = moving.Count,
+            Npcs = npcCount,
+            NpcsHidden = hiddenNpcs.Count,
         };
         for (int i = 0; i < world.Items.Length; i++)
         {
@@ -1158,18 +836,46 @@ internal static unsafe class GpuCulling
         return stats;
     }
 
-    public static string DescribeAndReset()
+    public static string DescribeAndReset(int perFrame)
     {
         CullingStats stats = GetStats();
-        int perFrame = Math.Max(1, frames);
         string text = $"hidden {stats.HiddenDraws} of {stats.InViewDraws} background draws in view ({stats.Hidden}/{stats.InView} objects), " +
-            $"{stats.ShadowsOff} shadow casters off, NPCs hidden {stats.NpcsHidden}/{stats.Npcs}, {stats.Objects} objects, {stats.Moving} moving | " +
-            $"hidden +{hides}, shown +{shows} ({late} late on screen, {turned} in time after a turn), {unanswered} times without results, camera jumps {jumps}, {(float)revealedObjects / perFrame:0} objects/frame back for mirrors and other cameras | mirrors: {Mirrors.DescribeAndReset(perFrame)}, {StencilMirrors.DescribeAndReset(perFrame)} | " +
-            $"{tests} tests in {frames} frames, {stats.FramesLate} frames late, GPU {stats.GpuMs:0.00} ms, CPU {cpuMs / perFrame:0.00} ms/frame";
-        frames = tests = jumps = 0;
+            $"{stats.ShadowsOff} shadow casters off, NPCs hidden {stats.NpcsHidden}/{stats.Npcs}, {stats.Objects} objects, {stats.Moving} moving, " +
+            $"hidden +{hides}, shown +{shows} ({late} late on screen, {turned} in time after a turn), {unanswered} times without results, " +
+            $"{(float)revealedObjects / perFrame:0} objects/frame back for other views, CPU {cpuMs / perFrame:0.00} ms/frame";
+        ResetCounts();
+        return text;
+    }
+
+    public static void ResetCounts()
+    {
         revealedObjects = 0;
         hides = shows = late = turned = unanswered = 0;
         cpuMs = 0;
-        return text;
+        foreach (Candidate candidate in flickering)
+            candidate.Flickers = 0;
+        flickering.Clear();
+    }
+
+    /// <summary>What was hidden and came back too late again and again while the camera stood still, or null.</summary>
+    public static string DescribeFlicker()
+    {
+        List<Candidate> worst = flickering.FindAll(candidate => candidate.Flickers >= MinFlickers && candidate.Renderer != null
+            && candidate.Index < world.Items.Length && ReferenceEquals(world.Items[candidate.Index], candidate)); // still in the world
+        if (worst.Count == 0)
+            return null;
+        worst.Sort((a, b) => b.Flickers.CompareTo(a.Flickers));
+        StringBuilder text = new($"{worst.Count} objects flicker while the camera stands still:");
+        foreach (Candidate candidate in worst.GetRange(0, Math.Min(worst.Count, MaxFlickerLines)))
+        {
+            ref DepthTests.Box box = ref world.Boxes[candidate.Index];
+            string reason = (candidate.HiddenBy & DepthTests.Tiny) != 0 ? "too small"
+                : (candidate.HiddenBy & 3) == Occluded ? "behind something" : "off screen";
+            string kind = candidate.Particles is null ? candidate.Renderer.GetType().Name : "particles";
+            text.Append($"\n  {candidate.Flickers}x, hidden as {reason}, {kind}{(candidate.Mover ? ", mover" : "")}, box {box.Extents * 2:0.00}, " +
+                $"since hidden: center {(box.Center - candidate.HiddenBox.Center).magnitude:0.000} m, size {((box.Extents - candidate.HiddenBox.Extents) * 2).magnitude:0.000} m, " +
+                $"{(box.Center - DepthTests.Position).magnitude:0.0} m away: {ObjectPath.Of(candidate.Renderer.transform)}");
+        }
+        return text.ToString();
     }
 }

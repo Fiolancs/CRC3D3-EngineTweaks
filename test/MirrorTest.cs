@@ -139,15 +139,15 @@ static class MirrorTest
                     if (length > near && Vector3.Distance(views[i].Eye, point) > MirrorMath.Reach(views[i])) tooFar++;
                     // A sphere that passes the point on its way along a light.
                     Vector3 sweep = V(30); Vector3 from = point - sweep * R(0, 1);
-                    if (length > near && !MirrorMath.Intersects(MirrorMath.Planes(views[i]), from, 2e-3f, sweep)) sweepMissed++;
-                    if (length > near && !MirrorMath.Intersects(MirrorMath.Planes(views[i]), from, 2e-3f)) sweepNeeded++;
-                    if (length > near && !MirrorMath.Intersects(MirrorMath.Planes(views[i]), point, 2e-3f)) failures++;
+                    if (length > near && !ViewMath.Intersects(MirrorMath.Planes(views[i]), from, 2e-3f, sweep)) sweepMissed++;
+                    if (length > near && !ViewMath.Intersects(MirrorMath.Planes(views[i]), from, 2e-3f)) sweepNeeded++;
+                    if (length > near && !ViewMath.Intersects(MirrorMath.Planes(views[i]), point, 2e-3f)) failures++;
                 }
             }
             // How much the window saves compared to the uncropped reflected frustum.
             MirrorView last = views[depth - 1]; MirrorView full = last; full.Window = MirrorView.FullWindow;
             MirrorView noCone = last; noCone.Cone = []; Vector4[] window2 = MirrorMath.Planes(noCone); full.Cone = []; Vector4[] tight = MirrorMath.Planes(last); Vector4[] loose = MirrorMath.Planes(full);
-            for (int k = 0; k < 20; k++) { Vector3 c = V(20); if (!MirrorMath.Intersects(loose, c, .3f)) continue; all++; if (!MirrorMath.Intersects(tight, c, .3f)) culled++; if (MirrorMath.Intersects(window2, c, .3f)) { windowLeft++; if (!MirrorMath.Intersects(tight, c, .3f)) coneCulled++; } }
+            for (int k = 0; k < 20; k++) { Vector3 c = V(20); if (!ViewMath.Intersects(loose, c, .3f)) continue; all++; if (!ViewMath.Intersects(tight, c, .3f)) culled++; if (ViewMath.Intersects(window2, c, .3f)) { windowLeft++; if (!ViewMath.Intersects(tight, c, .3f)) coneCulled++; } }
         }
         Console.WriteLine($"{paths} points seen through mirrors (by depth: {string.Join(", ", byDepth[1..])}), wrongly culled: {failures}");
         Console.WriteLine($"area compared with counted pixels: {areas} mirrors, off by more than 1.5% of the screen: {areaErrors}");

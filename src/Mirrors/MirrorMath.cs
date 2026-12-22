@@ -87,8 +87,13 @@ internal static class MirrorMath
         Matrix4x4 reflection = Reflection(plane);
         return new MirrorView
         {
-            View = viewer.View * reflection, Projection = viewer.Projection, Eye = reflection.MultiplyPoint3x4(viewer.Eye),
-            Window = window, Plane = plane, Cone = Array.ConvertAll(cone, side => Reflect(reflection, side)), MaxDistance = maxDistance,
+            View = viewer.View * reflection,
+            Projection = viewer.Projection,
+            Eye = reflection.MultiplyPoint3x4(viewer.Eye),
+            Window = window,
+            Plane = plane,
+            Cone = Array.ConvertAll(cone, side => Reflect(reflection, side)),
+            MaxDistance = maxDistance,
         };
     }
 
@@ -164,14 +169,7 @@ internal static class MirrorMath
         Vector4 backwards = view.View.GetRow(2);
         backwards.w += view.MaxDistance;
         Vector4 limit = view.MaxDistance > 0 ? backwards : new Vector4(0, 0, 0, 1);
-        return [.. FrustumPlanes(Cropped(view)), view.Plane, limit, .. view.Cone];
-    }
-
-    /// <summary>The planes of a view projection matrix (not the GPU's version of it), facing inwards.</summary>
-    public static Vector4[] FrustumPlanes(Matrix4x4 m)
-    {
-        Vector4 x = m.GetRow(0), y = m.GetRow(1), z = m.GetRow(2), w = m.GetRow(3);
-        return [w + x, w - x, w + y, w - y, w + z, w - z];
+        return [.. ViewMath.FrustumPlanes(Cropped(view)), view.Plane, limit, .. view.Cone];
     }
 
     /// <summary>
@@ -183,18 +181,5 @@ internal static class MirrorMath
         float x = Math.Max(Math.Abs(view.Window.x - WindowMargin + p.m02), Math.Abs(view.Window.z + WindowMargin + p.m02)) / Math.Abs(p.m00);
         float y = Math.Max(Math.Abs(view.Window.y - WindowMargin + p.m12), Math.Abs(view.Window.w + WindowMargin + p.m12)) / Math.Abs(p.m11);
         return view.MaxDistance * (float)Math.Sqrt(1 + x * x + y * y);
-    }
-
-    /// <summary>Whether a sphere touches the volume, at any time if it moves along the sweep. May say yes for a near miss.</summary>
-    public static bool Intersects(Vector4[] planes, Vector3 center, float radius, Vector3 sweep = default)
-    {
-        foreach (Vector4 plane in planes)
-        {
-            float distance = plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w;
-            float change = plane.x * sweep.x + plane.y * sweep.y + plane.z * sweep.z;
-            if (distance + Math.Max(change, 0) < -radius * Math.Sqrt(plane.x * plane.x + plane.y * plane.y + plane.z * plane.z))
-                return false;
-        }
-        return true;
     }
 }

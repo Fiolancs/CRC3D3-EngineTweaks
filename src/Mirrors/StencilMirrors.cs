@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -59,7 +58,6 @@ internal static unsafe class StencilMirrors
     private static readonly int[] viewDependent = [occlusionCut, faceOverdraw, hairMask];
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
 
-    private static ManualLogSource log;
     private static bool installed, failed, created;
     private static MirrorPass pass;
     private static IntPtr renderEvent;
@@ -67,7 +65,7 @@ internal static unsafe class StencilMirrors
     private static DrawFunction draw;
     private static CreateTintFunction createTint;
     private static ReleaseTintFunction releaseTint;
-    private static GpuCulling.GetIntFunction takeError;
+    private static Native.GetIntFunction takeError;
     private static TakeTimeFunction takeTime;
     private static SetCameraFunction setCamera, setClipPlanes, setBillboards;
     private static AccessTools.StructFieldRef<CameraData, Matrix4x4> viewOf, projectionOf, jitterOf;
@@ -94,19 +92,19 @@ internal static unsafe class StencilMirrors
     public static float GpuMs { get; private set; }
     public static bool Active => Enabled && installed && !failed;
 
-    public static void Install(IntPtr library, ManualLogSource logger)
+    /// <summary>If this is not possible, all mirrors use textures.</summary>
+    public static void Install()
     {
-        log = logger;
         failed = false;
         try
         {
-            renderEvent = GpuCulling.Load<GpuCulling.GetPointerFunction>(library, "MirrorGetRenderEvent")();
-            create = GpuCulling.Load<CreateFunction>(library, "MirrorCreate");
-            draw = GpuCulling.Load<DrawFunction>(library, "MirrorDraw");
-            createTint = GpuCulling.Load<CreateTintFunction>(library, "MirrorCreateTint");
-            releaseTint = GpuCulling.Load<ReleaseTintFunction>(library, "MirrorReleaseTint");
-            takeError = GpuCulling.Load<GpuCulling.GetIntFunction>(library, "MirrorTakeError");
-            takeTime = GpuCulling.Load<TakeTimeFunction>(library, "MirrorTakeTime");
+            renderEvent = Native.Load<Native.GetPointerFunction>("MirrorGetRenderEvent")();
+            create = Native.Load<CreateFunction>("MirrorCreate");
+            draw = Native.Load<DrawFunction>("MirrorDraw");
+            createTint = Native.Load<CreateTintFunction>("MirrorCreateTint");
+            releaseTint = Native.Load<ReleaseTintFunction>("MirrorReleaseTint");
+            takeError = Native.Load<Native.GetIntFunction>("MirrorTakeError");
+            takeTime = Native.Load<TakeTimeFunction>("MirrorTakeTime");
             // What URP calls for a camera that draws into the target of another.
             setCamera = CameraFunction("SetPerCameraShaderVariables");
             setClipPlanes = CameraFunction("SetPerCameraClippingPlaneProperties");
@@ -121,7 +119,7 @@ internal static unsafe class StencilMirrors
         }
         catch (Exception exception)
         {
-            log.LogError($"Stencil mirrors are not available, mirrors use textures: {exception}");
+            Feature.Log.LogError($"Stencil mirrors are not available, mirrors use textures: {exception}");
         }
     }
 
@@ -136,7 +134,7 @@ internal static unsafe class StencilMirrors
     {
         failed = true;
         waiting = null;
-        log.LogError($"Stencil mirrors are off until restart, mirrors use textures: {reason}");
+        Feature.Log.LogError($"Stencil mirrors are off until restart, mirrors use textures: {reason}");
     }
 
     // ---- Which mirror ----
@@ -161,7 +159,7 @@ internal static unsafe class StencilMirrors
     /// </summary>
     public static bool Take(ScriptableRenderContext context, Mirror_2DandOculus mirror, in MirrorView mirrorView, Vector3[] mirrorCorners, Camera screen)
     {
-        if (!Active || mirror != chosen || frame != Time.frameCount || waiting != null || !GpuCulling.IsMain(screen) || screen.orthographic)
+        if (!Active || mirror != chosen || frame != Time.frameCount || waiting != null || !Cameras.IsMain(screen) || screen.orthographic)
             return false;
         waiting = mirror;
         view = mirrorView;
@@ -179,14 +177,14 @@ internal static unsafe class StencilMirrors
     /// </summary>
     private static bool DrawTint(ScriptableRenderContext context, Mirror_2DandOculus mirror)
     {
-        (Renderer renderer, Material material) = Mirrors.SurfaceOf(mirror);
+        (Renderer renderer, Material material) = MirrorViews.SurfaceOf(mirror);
         if (material == null || !HasTint(material) || !renderer.TryGetComponent<MeshFilter>(out MeshFilter filter) || filter.sharedMesh == null
             || !Create() || !CreateTintTarget())
             return false;
         block ??= new MaterialPropertyBlock();
-        block.SetTexture(Mirrors.MainTex, Texture2D.whiteTexture);
+        block.SetTexture(MirrorViews.MainTex, Texture2D.whiteTexture);
         // From the world to the rectangle: (0, 0) at the first corner, (1, 1) at the opposite one, and the height above it.
-        Vector3 right = corners[1] - corners[0], up = corners[3] - corners[0], normal = Mirrors.NormalOf(mirror).normalized;
+        Vector3 right = corners[1] - corners[0], up = corners[3] - corners[0], normal = MirrorViews.NormalOf(mirror).normalized;
         Matrix4x4 toRectangle = new Matrix4x4(right, up, normal, new Vector4(corners[0].x, corners[0].y, corners[0].z, 1)).inverse;
         MarkTime(context, true);
         CommandBuffer commands = CommandBufferPool.Get("Mirror tint");
@@ -215,9 +213,9 @@ internal static unsafe class StencilMirrors
             return known;
         Texture surface = null;
         foreach (int id in material.GetTexturePropertyNameIDs())
-            if (id != Mirrors.MainTex && material.GetTexture(id) is Texture texture && texture != null && texture.name != "UnityWhite")
+            if (id != MirrorViews.MainTex && material.GetTexture(id) is Texture texture && texture != null && texture.name != "UnityWhite")
                 surface = texture;
-        log.LogInfo($"Mirror material '{material.name}': {(surface != null ? $"tinted by '{surface.name}', {surface.width}x{surface.height}" : "no tint")}");
+        Feature.Log.LogInfo($"Mirror material '{material.name}': {(surface != null ? $"tinted by '{surface.name}', {surface.width}x{surface.height}" : "no tint")}");
         return tints[material] = surface != null;
     }
 
@@ -228,7 +226,10 @@ internal static unsafe class StencilMirrors
         if (tint == null)
             tint = new RenderTexture(TintSize, TintSize, 0, UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat)
             {
-                name = "Mirror tint", useMipMap = true, autoGenerateMips = false, hideFlags = HideFlags.HideAndDontSave,
+                name = "Mirror tint",
+                useMipMap = true,
+                autoGenerateMips = false,
+                hideFlags = HideFlags.HideAndDontSave,
             };
         // Unity can lose it, for example when the window changes to full screen.
         tint.Create();
@@ -254,10 +255,7 @@ internal static unsafe class StencilMirrors
             return;
         }
         // The shadow maps are the main camera's, so what casts shadows into the reflection has to be on for them.
-        if (ShowEarly)
-            GpuCulling.Reveal(~0, planes);
-        else
-            GpuCulling.RevealShadows(planes);
+        HiddenRenderers.Reveal(~0, planes, onlyShadows: !ShowEarly);
         cameraData.renderer.EnqueuePass(pass);
     }
 
@@ -291,7 +289,7 @@ internal static unsafe class StencilMirrors
     {
         ScriptableRenderer renderer = main.cameraData.renderer;
         RendererParts parts = RendererParts.Of(renderer);
-        Camera camera = Mirrors.SetUpCamera(0, mirror, view, main.cameraData.camera);
+        Camera camera = MirrorViews.SetUpCamera(0, mirror, view, main.cameraData.camera);
         camera.targetTexture = main.cameraData.camera.targetTexture; // for its size
         camera.cullingMatrix = MirrorMath.Cropped(view);
 
@@ -306,7 +304,7 @@ internal static unsafe class StencilMirrors
 
         // The main camera has been culled already. What is switched on now is only for the mirror, and stays on
         // until everything has been submitted.
-        GpuCulling.Reveal(camera.cullingMask, planes);
+        HiddenRenderers.Reveal(camera.cullingMask, planes);
         if (!camera.TryGetCullingParameters(out ScriptableCullingParameters parameters))
             throw new InvalidOperationException("no culling parameters for the mirror's camera");
         renderer.SetupCullingParameters(ref parameters, ref cameraData);
@@ -327,7 +325,7 @@ internal static unsafe class StencilMirrors
             foreach (int id in viewDependent)
                 commands.SetGlobalFloat(id, 0);
             RenderTextureDescriptor size = cameraData.cameraTargetDescriptor;
-            DecalPrepass.HideDecals(commands, size.width, size.height);
+            DecalTextures.HideDecals(commands, renderer, size.width, size.height);
             MirrorLights.Share(commands, renderer, main.lightData, ref data);
             SetView(commands, renderer, ref cameraData);
             commands.SetGlobalVector(passData, new Vector4(0, 0, 0, 1));
@@ -341,7 +339,7 @@ internal static unsafe class StencilMirrors
                     DrawObjects(context, ref data, tags, opaqueOrder, filter);
 
             // Mirrors in the mirror are black for now.
-            Mirrors.FindOthers(mirror, view, others);
+            MirrorViews.FindOthers(mirror, view, others);
             foreach (Vector3[] other in others)
                 DrawQuad(commands, cameraData, other, Step.Paint, Color.black);
             others.Clear();
@@ -360,7 +358,7 @@ internal static unsafe class StencilMirrors
 
             for (int i = 0; i < before.Length; i++)
                 commands.SetGlobalFloat(viewDependent[i], before[i]);
-            DecalPrepass.ShowDecals(commands);
+            DecalTextures.ShowDecals(commands, renderer);
         }
         DrawQuad(commands, main.cameraData, corners, Step.Restore, default);
         commands.IssuePluginEvent(renderEvent, EndTimeEvent);
@@ -445,9 +443,14 @@ internal static unsafe class StencilMirrors
     public static string DescribeAndReset(int frames)
     {
         string text = $"{(float)drawn / frames:0.0} by stencil/frame, all mirrors GPU {logSum / frames:0.00} ms/frame";
+        ResetCounts();
+        return text;
+    }
+
+    public static void ResetCounts()
+    {
         drawn = 0;
         logSum = 0;
-        return text;
     }
 
     // ---- What the main camera's renderer draws ----
