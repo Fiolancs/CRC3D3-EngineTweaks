@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks MirrorMath.cs without the game: dotnet run -c Release (project: test) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <GameDir Condition="'$(GameDir)' == ''">E:\Games\KISS\CRC 3D 3</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\MirrorMath.cs" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(GameDir)\CRC 3D 3_Data\Managed\UnityEngine.CoreModule.dll" />
+  </ItemGroup>
+</Project>
