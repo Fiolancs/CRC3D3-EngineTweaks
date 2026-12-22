@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>CRC3D_RenderOptimize</AssemblyName>
     <Product>CRC3D RenderOptimize</Product>
-    <Version>0.0.16</Version>
+    <Version>0.0.26</Version>
     <!-- The game's assemblies name newer framework versions than netstandard2.1. The game supplies its own. -->
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <LangVersion>latest</LangVersion>
@@ -15,8 +15,8 @@
       https://nuget.bepinex.dev/v3/index.json;
       https://nuget.samboy.dev/v3/index.json
     </RestoreAdditionalProjectSources>
-    <!-- Not part of the plugin. decompiled and old are local only, see .gitignore -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);decompiled\**;old\**;test\**</DefaultItemExcludes>
+    <!-- This file is in src so that src is the root namespace. The output stays in the folder above. -->
+    <BaseOutputPath>..\bin\</BaseOutputPath>
     <!-- Override with: dotnet build -p:GameDir="..." -->
     <GameDir Condition="'$(GameDir)' == ''">E:\Games\KISS\CRC 3D 3</GameDir>
     <ManagedDir>$(GameDir)\CRC 3D 3_Data\Managed</ManagedDir>
@@ -31,7 +31,7 @@
 
   <!-- Built by native\build.cmd -->
   <ItemGroup>
-    <None Include="native\bin\CRC3D_Culling.dll" Link="CRC3D_Culling.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\native\bin\CRC3D_Culling.dll" Link="CRC3D_Culling.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3,13 +3,13 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>The DLL with everything that needs Direct3D: the depth tests and the mirror masks. See native/.</summary>
 internal static class Native
 {
     private const string FileName = "CRC3D_Culling.dll";
-    private const int Version = 7;
+    private const int Version = 12;
     private static IntPtr library;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

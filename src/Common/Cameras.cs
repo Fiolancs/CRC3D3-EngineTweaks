@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>
 /// Tells the features about every camera right before Unity culls for it, and remembers what cameras other than the

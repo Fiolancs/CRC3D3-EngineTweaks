@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>Views as sets of planes that face inwards. Nothing here calls into the engine, so test/ can run it without the game.</summary>
 internal static class ViewMath

@@ -4,12 +4,13 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using CRC3D_RenderOptimize.Common;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Culling;
 
 internal struct CullingStats
 {

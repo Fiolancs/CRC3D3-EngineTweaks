@@ -5,7 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>
 /// Renderer.forceRenderingOff is one switch with three users: the culling, the mirrors, which cover things for a

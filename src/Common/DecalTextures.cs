@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>
 /// The textures through which URP puts decals on the scene, one set for the main camera's image. The game shipped its

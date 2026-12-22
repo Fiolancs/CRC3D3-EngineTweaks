@@ -18,6 +18,7 @@ internal sealed class Hotkey : MonoBehaviour
     private float lastLog;
     private int framesSinceLog;
     private float longestFrame;
+    private bool wasOn = Mods.On;
 
     public static void Configure(Settings newSettings, ManualLogSource logger)
     {
@@ -44,8 +45,11 @@ internal sealed class Hotkey : MonoBehaviour
         if (IsPressed(settings.WindowKey.Value))
             window.Toggle();
         if (IsPressed(settings.KillKey.Value))
-        {
             Mods.On = !Mods.On;
+        // Also by the window.
+        if (Mods.On != wasOn)
+        {
+            wasOn = Mods.On;
             string message = $"All modifications: {(Mods.On ? "on" : "off, stock game")}";
             log.LogInfo(message);
             toast.Show(message);

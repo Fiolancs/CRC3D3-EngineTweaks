@@ -8,12 +8,12 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.Rendering.Universal.Internal;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Mirrors;
 
 /// <summary>
-/// One list of lights for the main camera and the mirror in its image. Every object refers to its lights by their
-/// place in the list of its own view, so the mirror's objects are pointed to the main camera's list. Lights that only
-/// the mirror sees are added at the end. The main camera's lights and their shadows stay where they are, so nothing
+/// One list of lights for the main camera and all mirrors in its image. Every object refers to its lights by their
+/// place in the list of its own view, so the mirrors' objects are pointed to the main camera's list. Lights that only
+/// mirrors see are added at the end. The main camera's lights and their shadows stay where they are, so nothing
 /// has to be put back.
 /// </summary>
 internal static class MirrorLights
@@ -32,6 +32,8 @@ internal static class MirrorLights
     // The game's own values for each light, see LightCustomParameterRendererFeature.
     private static Vector4[] colors;
     private static float[] intensities, shadowIntensities;
+    private static Light mainLight;
+    private static int limit, shared; // the main camera's
 
     public static void Prepare()
     {
@@ -45,19 +47,23 @@ internal static class MirrorLights
             ?? throw new MissingMethodException("ToValidRenderingLayers"));
     }
 
-    public static void Share(CommandBuffer commands, ScriptableRenderer renderer, in LightData main, ref RenderingData mirror)
+    /// <summary>Starts with the main camera's lights. Then Add for each mirror, and Upload before the first of them is drawn.</summary>
+    public static void Begin(in LightData main)
     {
-        int limit = UniversalRenderPipeline.maxVisibleAdditionalLights;
+        limit = UniversalRenderPipeline.maxVisibleAdditionalLights;
         places.Clear();
         additional.Clear();
-        Light mainLight = main.mainLightIndex >= 0 ? main.visibleLights[main.mainLightIndex].light : null;
+        mainLight = main.mainLightIndex >= 0 ? main.visibleLights[main.mainLightIndex].light : null;
         // Without any light of its own the main camera draws with shaders that have no lamps at all.
         if (main.additionalLightsCount > 0)
             for (int i = 0; i < main.visibleLights.Length && additional.Count < limit; i++)
                 if (i != main.mainLightIndex)
                     Add(main.visibleLights[i].light);
-        int shared = additional.Count;
+        shared = additional.Count;
+    }
 
+    public static void Add(ScriptableRenderer renderer, ref RenderingData mirror)
+    {
         NativeArray<VisibleLight> lights = mirror.cullResults.visibleLights;
         NativeArray<int> map = mirror.cullResults.GetLightIndexMap(Allocator.Temp);
         mirror.lightData.mainLightIndex = -1;
@@ -82,8 +88,6 @@ internal static class MirrorLights
         }
         mirror.cullResults.SetLightIndexMap(map);
         map.Dispose();
-        if (additional.Count > shared)
-            Upload(commands, renderer, shared, limit);
     }
 
     // Lights destroyed in this frame still take a place.
@@ -109,8 +113,10 @@ internal static class MirrorLights
         values[1][place].w = 0; // not a light that is baked and subtracted
     }
 
-    private static void Upload(CommandBuffer commands, ScriptableRenderer renderer, int shared, int limit)
+    public static void Upload(CommandBuffer commands, ScriptableRenderer renderer)
     {
+        if (additional.Count == shared)
+            return;
         if (colors == null)
         {
             colors = new Vector4[limit];

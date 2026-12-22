@@ -1,4 +1,8 @@
 using BepInEx.Configuration;
+using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Culling;
+using CRC3D_RenderOptimize.Decals;
+using CRC3D_RenderOptimize.Mirrors;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize;
@@ -11,8 +15,8 @@ internal sealed class ConfigWindow : MonoBehaviour
     private Settings settings;
     private Rect area = new(20, 20, 400, 0);
     private CullingStats stats;
-    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth;
-    private bool freedCursor, cursorWasVisible;
+    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth, mirrorMinPixels, mirrorLimit, mirrorDistance;
+    private bool freedCursor, cursorWasVisible, wasOn, tuning, shrink;
 
     public static ConfigWindow Create(GameObject owner, Settings settings)
     {
@@ -34,6 +38,9 @@ internal sealed class ConfigWindow : MonoBehaviour
         shadowDrop = settings.ShadowDrop.Value;
         characterRadius = settings.CharacterRadius.Value;
         mirrorDepth = settings.MirrorDepth.Value;
+        mirrorLimit = settings.MirrorLimit.Value;
+        mirrorDistance = settings.MirrorDistance.Value;
+        mirrorMinPixels = settings.MirrorMinPixels.Value;
     }
 
     // The game locks and hides the cursor while walking, and may lock it again at any time.
@@ -78,62 +85,83 @@ internal sealed class ConfigWindow : MonoBehaviour
     {
         float scale = Mathf.Max(1f, Screen.height / 1080f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+        shrink |= Mods.On != wasOn;
+        wasOn = Mods.On;
+        // A window only grows by itself.
+        if (shrink && Event.current.type == EventType.Layout)
+        {
+            shrink = false;
+            area.height = 0;
+        }
         area = GUILayout.Window(0x43524333, area, Draw, $"Render Optimize ({settings.WindowKey.Value} closes)");
     }
 
     private void Draw(int id)
     {
-        if (!Mods.On)
-        {
-            GUILayout.Label($"All modifications are off, this is the stock game. {settings.KillKey.Value} turns them on.");
-            Toggle(settings.LogStats, $"Log the frame rate every {settings.LogInterval.Value:0.#} s");
-            GUI.DragWindow();
-            return;
-        }
+        // What is laid out must not change within an event, so all switches count as they were.
+        bool on = Mods.On, tune = tuning;
+        Mods.On = Toggle(on, $"<b>All modifications</b> ({settings.KillKey.Value})");
+        if (on)
+            DrawSettings(tune);
+        else
+            GUILayout.Label("This is the stock game.");
+        GUILayout.Space(8);
+        if (on)
+            tuning = Toggle(tune, "Show fine tuning");
+        Toggle(settings.LogStats, $"Log the counts every {settings.LogInterval.Value:0.#} s");
+        GUI.DragWindow();
+    }
+
+    private void DrawSettings(bool tune)
+    {
+        GUILayout.Space(8);
         if (Section(settings.Decals, Mods.Decals, "Skip the decal prepass"))
-        {
-            GUILayout.Label($"Now: {(DecalPrepass.Skipping ? "skipped" : "needed")}, {DecalPrepass.LiveCount} decals loaded");
-            Toggle(settings.DecalsAlways, "Test: skip it even if there are decals");
-        }
+            Row(DecalPrepass.Skipping ? "Skipped" : "Needed", $"{DecalPrepass.LiveCount} decals");
 
         if (Section(settings.Culling, Mods.Culling, "Replace the occlusion culling"))
         {
-            if (Mods.Culling.Works && !GpuCulling.Running)
-                GUILayout.Label("Now: the game's, no world or main camera");
-            Toggle(settings.CullShadows, "Skip shadows that cannot be seen");
-            GUILayout.Label($"Hide after {hideAfter:0} unseen frames");
-            hideAfter = GUILayout.HorizontalSlider(hideAfter, 1, 60);
-            GUILayout.Label($"Hide objects smaller than {minPixels:0.0} pixels");
-            minPixels = GUILayout.HorizontalSlider(minPixels, 0, 20);
-            GUILayout.Label($"Follow shadows {shadowDrop:0} m below an object");
-            shadowDrop = GUILayout.HorizontalSlider(shadowDrop, 5, 100);
-            GUILayout.Label($"Room for character animations: {characterRadius:0.0} m");
-            characterRadius = GUILayout.HorizontalSlider(characterRadius, 1, 10);
             if (GpuCulling.Running)
-            {
                 Row("Objects hidden", $"{stats.Hidden} of {stats.InView} in view");
-                Row("Draws skipped", $"{stats.HiddenDraws} of {stats.InViewDraws}");
-                Row("Shadow casters switched off", stats.ShadowsOff.ToString());
-                Row("NPCs hidden", $"{stats.NpcsHidden} of {stats.Npcs}");
-            }
+            else if (Mods.Culling.Works)
+                GUILayout.Label("Now: the game's, no world or main camera");
+            if (tune)
+                DrawCullingTuning();
         }
 
         if (Section(settings.Mirrors, Mods.Mirrors, "Change how mirrors are rendered"))
         {
-            GUILayout.Label($"Mirrors in mirrors: {mirrorDepth:0} deep, then black");
-            mirrorDepth = GUILayout.HorizontalSlider(mirrorDepth, 1, 12);
-            bool stencil = settings.StencilMirror.Value;
-            Toggle(settings.StencilMirror, "Largest mirror straight into the image (stencil)");
-            if (stencil)
-            {
-                Toggle(settings.MirrorMaskOnly, "Test: only fill it with a colour");
-                Toggle(settings.MirrorShowEarly, "Test: switch its objects on before the main culling");
-                if (Mods.Mirrors.Works && !StencilMirrors.Active)
-                    GUILayout.Label("The stencil mirror is not running, see the BepInEx log");
-            }
-            Row("GPU time", $"{StencilMirrors.GpuMs:0.00} ms");
+            Row("GPU time", $"{StencilMirror.GpuMs:0.00} ms");
+            if (Mods.Mirrors.Works && !StencilMirror.Active)
+                GUILayout.Label("They use textures, which is slower. See the BepInEx log");
+            int limit = Mathf.RoundToInt(mirrorLimit), distance = InTens(mirrorDistance);
+            mirrorLimit = Slider(limit == 0 ? $"Mirrors at once: {MirrorViews.GameLimit}, as in the game" : $"Mirrors at once: {limit}", mirrorLimit, 0, 8);
+            mirrorDepth = Slider($"Mirrors in mirrors: {mirrorDepth:0} deep", mirrorDepth, 1, 32);
+            mirrorDistance = Slider(distance == 0 ? "Distance: as in the game" : $"Distance: at least {distance} m", mirrorDistance, 0, 1000);
+            if (tune)
+                mirrorMinPixels = Slider($"Skip mirrors with fewer than {mirrorMinPixels:0} visible pixels", mirrorMinPixels, 0, 2000);
         }
+        SaveSliders();
+    }
 
+    private void DrawCullingTuning()
+    {
+        if (GpuCulling.Running)
+        {
+            Row("Draws skipped", $"{stats.HiddenDraws} of {stats.InViewDraws}");
+            Row("Shadow casters switched off", stats.ShadowsOff.ToString());
+            Row("NPCs hidden", $"{stats.NpcsHidden} of {stats.Npcs}");
+        }
+        hideAfter = Slider($"Hide after {hideAfter:0} unseen frames", hideAfter, 1, 60);
+        minPixels = Slider($"Hide objects smaller than {minPixels:0.0} pixels", minPixels, 0, 20);
+        characterRadius = Slider($"Room for character animations: {characterRadius:0.0} m", characterRadius, 1, 10);
+        bool shadows = settings.CullShadows.Value;
+        Toggle(settings.CullShadows, "Skip shadows that cannot be seen");
+        if (shadows)
+            shadowDrop = Slider($"Follow shadows {shadowDrop:0} m below an object", shadowDrop, 5, 100);
+    }
+
+    private void SaveSliders()
+    {
         // Every change is written to the config file, so wait until the slider is released.
         if (GUIUtility.hotControl == 0)
         {
@@ -145,14 +173,18 @@ internal sealed class ConfigWindow : MonoBehaviour
                 settings.ShadowDrop.Value = shadowDrop;
             if (!Mathf.Approximately(characterRadius, settings.CharacterRadius.Value))
                 settings.CharacterRadius.Value = characterRadius;
+            if (Mathf.RoundToInt(mirrorLimit) != settings.MirrorLimit.Value)
+                settings.MirrorLimit.Value = Mathf.RoundToInt(mirrorLimit);
             if (Mathf.RoundToInt(mirrorDepth) != settings.MirrorDepth.Value)
                 settings.MirrorDepth.Value = Mathf.RoundToInt(mirrorDepth);
+            if (InTens(mirrorDistance) != InTens(settings.MirrorDistance.Value))
+                settings.MirrorDistance.Value = InTens(mirrorDistance);
+            if (Mathf.RoundToInt(mirrorMinPixels) != Mathf.RoundToInt(settings.MirrorMinPixels.Value))
+                settings.MirrorMinPixels.Value = Mathf.RoundToInt(mirrorMinPixels);
         }
-
-        GUILayout.Space(8);
-        Toggle(settings.LogStats, $"Log these counts every {settings.LogInterval.Value:0.#} s");
-        GUI.DragWindow();
     }
+
+    private static int InTens(float value) => Mathf.RoundToInt(value / 10) * 10;
 
     /// <summary>A modification's own switch. Returns whether to show the rest of its settings.</summary>
     private bool Section(ConfigEntry<bool> entry, Feature feature, string title)
@@ -165,11 +197,24 @@ internal sealed class ConfigWindow : MonoBehaviour
         return open;
     }
 
-    private static void Toggle(ConfigEntry<bool> entry, string text)
+    private void Toggle(ConfigEntry<bool> entry, string text)
     {
-        bool value = GUILayout.Toggle(entry.Value, " " + text);
+        bool value = Toggle(entry.Value, text);
         if (value != entry.Value)
             entry.Value = value;
+    }
+
+    private bool Toggle(bool value, string text)
+    {
+        bool now = GUILayout.Toggle(value, " " + text);
+        shrink |= now != value;
+        return now;
+    }
+
+    private static float Slider(string text, float value, float min, float max)
+    {
+        GUILayout.Label(text);
+        return GUILayout.HorizontalSlider(value, min, max);
     }
 
     private static void Row(string label, string value)

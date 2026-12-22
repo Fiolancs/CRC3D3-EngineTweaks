@@ -1,5 +1,6 @@
 using System;
-using CRC3D_RenderOptimize;
+using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Mirror;
 using UnityEngine;
 
 // Follows random light paths eye -> mirror -> ... -> point, and checks that the point is inside the culling
@@ -54,7 +55,7 @@ static class MirrorTest
             Vector4 plane = MirrorMath.PlaneAt(normal, surface + normal * (limited ? MirrorMath.LimitOffset(.1f, normal, surface, eye) : .1f));
             float t = 3.17f, near = .05f, far = 300; Matrix4x4 p = Matrix4x4.zero; p.m00 = t * 9 / 16; p.m11 = t; p.m22 = -(far + near) / (far - near); p.m23 = -2 * far * near / (far - near); p.m32 = -1;
             Vector3 target = new(R(-1.5f, 1.5f), R(-1, 1), 0);
-            MirrorView view = MirrorMath.Through(new MirrorView { View = Look(eye, target), Projection = p, Eye = eye, Window = MirrorView.FullWindow }, plane, MirrorView.FullWindow, [], 0);
+            MirrorView view = MirrorMath.Through(new MirrorView { View = Look(eye, target), Projection = p, Eye = eye, Window = MirrorView.FullWindow }, plane, MirrorView.FullWindow, null, [], 0);
             // Along the reflected ray, all in front of the mirror and its plane.
             Vector3 ray = (target - view.Eye).normalized; float start = -(plane.x * view.Eye.x + plane.y * view.Eye.y + plane.z * view.Eye.z + plane.w) / Vector3.Dot(ray, normal);
             float a = Math.Max(start, .1f) + R(.01f, 5), b = a + R(.1f, 5);
@@ -68,7 +69,7 @@ static class MirrorTest
         (int before, int _) = CloseOrder(false); (int after, int close) = CloseOrder(true);
         Console.WriteLine($"near and far swapped close to a mirror: {after} of {close} (with the game's fixed distance {before})");
         if (after != 0 || before < close / 2) return 1;
-        int tooFar = 0, sweepMissed = 0, sweepNeeded = 0, coneCulled = 0, windowLeft = 0, paths = 0, failures = 0, culled = 0, all = 0, areaErrors = 0, areas = 0; int[] byDepth = new int[7];
+        int tooFar = 0, sweepMissed = 0, sweepNeeded = 0, coneCulled = 0, windowLeft = 0, paths = 0, failures = 0, culled = 0, all = 0, areaErrors = 0, areas = 0; double counted = 0, outlined = 0, boxed = 0; int[] byDepth = new int[7];
         for (int scene = 0; scene < 20000; scene++)
         {
             Vector3 eye = V(3);
@@ -94,25 +95,28 @@ static class MirrorTest
             MirrorView root = view; MirrorView[] views = new MirrorView[depth]; bool ok = true;
             for (int i = 0; i < depth && ok; i++)
             {
-                float share = MirrorMath.Project(view, mirrors[i].Corners, out Vector4 window);
-                ok = share > 0;
-                if (i == 0 && scene % 20 == 0)
-                {   // the area against counting pixels
-                    int hits = 0; Matrix4x4 inverse = root.Projection * root.View;
-                    for (int k = 0; k < 40000; k++)
+                float share = MirrorMath.Project(view, mirrors[i].Corners, out Vector4 window, out Vector4[] outline);
+                ok = share > 0 && Vector3.Dot(view.Eye - mirrors[i].Center, mirrors[i].Normal) > 0; // like the game, only from the front
+                if (ok && scene % 20 < 2)
+                {   // the area against counting pixels, through all mirrors before this one
+                    const int rays = 40000; int hits = 0;
+                    Matrix4x4 m = root.View; Vector3 r = m.GetRow(0), u = m.GetRow(1), b = m.GetRow(2);
+                    for (int k = 0; k < rays; k++)
                     {
-                        Vector2 s = new(R(-1, 1), R(-1, 1));
-                        Vector3 dir = new(s.x * aspect / t, s.y / t, -1);
-                        Matrix4x4 m = root.View; Vector3 r = m.GetRow(0), u = m.GetRow(1), b = m.GetRow(2);
-                        Vector3 d = r * dir.x + u * dir.y + b * dir.z;
-                        Mirror mi = mirrors[0]; float dist = Vector3.Dot(mi.Center - eye, mi.Normal) / Vector3.Dot(d, mi.Normal);
-                        if (dist <= 0) continue;
-                        Vector3 h = eye + d * dist - mi.Center;
-                        if (Math.Abs(Vector3.Dot(h, mi.Right)) <= mi.Right.sqrMagnitude && Math.Abs(Vector3.Dot(h, mi.Up)) <= mi.Up.sqrMagnitude) hits++;
+                        Vector3 pos = eye, d = r * (R(-1, 1) * aspect / t) + u * (R(-1, 1) / t) - b; bool hit = true;
+                        for (int l = 0; l <= i && hit; l++)
+                        {
+                            Mirror mi = mirrors[l]; float facing = Vector3.Dot(d, mi.Normal), dist = Vector3.Dot(mi.Center - pos, mi.Normal) / facing; Vector3 h = pos + d * dist - mi.Center;
+                            hit = dist > 0 && Math.Abs(Vector3.Dot(h, mi.Right)) <= mi.Right.sqrMagnitude && Math.Abs(Vector3.Dot(h, mi.Up)) <= mi.Up.sqrMagnitude;
+                            pos += d * dist; d -= 2 * facing * mi.Normal;
+                        }
+                        if (hit) hits++;
                     }
-                    areas++; if (Math.Abs(hits / 40000f - share) > .015f) areaErrors++;
+                    float real = (float)hits / rays; areas++; if (Math.Abs(real - share) > 5 * Math.Sqrt(share * (1 - share) / rays) + 2e-4f) areaErrors++;
+                    MirrorView box = view; box.Outline = null; box.Plane = default;
+                    if (i > 0) { counted += real; outlined += share; boxed += MirrorMath.Project(box, mirrors[i].Corners, out _, out _); }
                 }
-                if (ok) views[i] = view = MirrorMath.Through(view, mirrors[i].Plane, window, MirrorMath.Cone(view.Eye, mirrors[i].Corners), Limit);
+                if (ok) views[i] = view = MirrorMath.Through(view, mirrors[i].Plane, window, outline, MirrorMath.Cone(view.Eye, mirrors[i].Corners), Limit);
             }
             if (!ok) continue;
             for (int k = 0; k < 40; k++)
@@ -150,7 +154,7 @@ static class MirrorTest
             for (int k = 0; k < 20; k++) { Vector3 c = V(20); if (!ViewMath.Intersects(loose, c, .3f)) continue; all++; if (!ViewMath.Intersects(tight, c, .3f)) culled++; if (ViewMath.Intersects(window2, c, .3f)) { windowLeft++; if (!ViewMath.Intersects(tight, c, .3f)) coneCulled++; } }
         }
         Console.WriteLine($"{paths} points seen through mirrors (by depth: {string.Join(", ", byDepth[1..])}), wrongly culled: {failures}");
-        Console.WriteLine($"area compared with counted pixels: {areas} mirrors, off by more than 1.5% of the screen: {areaErrors}");
+        Console.WriteLine($"area compared with counted pixels: {areas} mirrors, off by more than chance: {areaErrors}. Mirrors in mirrors: outline {100 * (outlined / counted - 1):+0.0;-0.0}%, rectangle {100 * (boxed / counted - 1):+0.0;-0.0}%");
         Console.WriteLine($"window and outline remove {100.0 * culled / Math.Max(1, all):0}% of what is in the uncropped reflected view");
         Console.WriteLine($"of what the rectangle leaves, the outline removes another {100.0 * coneCulled / Math.Max(1, windowLeft):0}%");
         Console.WriteLine($"visible points beyond the shadow distance: {tooFar}, swept spheres missed: {sweepMissed} (without the sweep {sweepNeeded})");

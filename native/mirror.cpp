@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <vector>
 #include "mirror_vertex.h"
 #include "mirror_pixel.h"
 #include "mirror_tint.h"
@@ -17,21 +19,25 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-constexpr int RingSize = 256, BeginTimeEvent = 1000, EndTimeEvent = 1001;
-constexpr UINT Mark = 0x80; // stencil bit, same as in StencilMirrors.cs
+constexpr int RingSize = 4096, BeginTimeEvent = 10000, EndTimeEvent = 10001;
 
-// Same as in StencilMirrors.cs.
+// Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
+// whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
+constexpr UINT8 ValueOf(int depth) { return UINT8(depth == 0 ? 0 : 0x7F + depth); } // same as in Mirrors.cs
+
+// Same as in Mirrors.cs. The first three are for a mirror with its own depth, the others for the view it is in.
 enum Step
 {
-    MarkVisible, // sets the mark where the mirror's surface is the nearest thing
-    ClearInside, // marked: color, and depth to the far plane
-    Paint,       // marked: covers a surface with a color
-    Restore,     // marked: depth of the mirror's surface and its tint, if any, and the mark goes
+    Mark,      // where the mirror's surface is the nearest thing: from the value of the view it is in to its own
+    Clear,     // marked: color, if it is not transparent, and depth to the far plane
+    Restore,   // marked: depth of the mirror's surface and its tint, if any, and the value goes back
+    Paint,     // depth of a surface, and color, if it is not transparent
+    Count,     // changes nothing, only for the number of visible pixels
     StepCount
 };
 
 struct Constants { float corners[4][4], color[4]; };
-struct Command { Constants values; int step; ComPtr<ID3D11ShaderResourceView> tint; };
+struct Command { Constants values; int step, depth; INT64 key; ComPtr<ID3D11ShaderResourceView> tint; };
 Command ring[RingSize]; // far more than two frames need
 int nextCommand;
 
@@ -40,8 +46,20 @@ struct Timer
     ComPtr<ID3D11Query> disjoint, begin, end;
     bool busy = false;
 };
-Timer timers[32]; // three views a frame, a few frames late
+Timer timers[64]; // a few a frame, read a few frames late
 Timer* openTimer;
+
+struct Counter
+{
+    ComPtr<ID3D11Query> query;
+    INT64 key;
+    UINT samples;
+    bool busy = false;
+};
+Counter counters[1024]; // without a free one a mirror is not counted for a frame
+struct Count { INT64 key; int pixels; };
+std::mutex countsLock;
+std::vector<Count> counts;
 
 std::atomic<int> lastError{0}, timed{0}; // error: line of the failing call
 std::atomic<float> gpuMs{0};
@@ -53,7 +71,7 @@ ComPtr<ID3D11SamplerState> sampler;
 ComPtr<ID3D11Buffer> constants;
 ComPtr<ID3D11RasterizerState> plain, inFront;
 ComPtr<ID3D11BlendState> withColor, noColor, multiply;
-ComPtr<ID3D11DepthStencilState> depthStates[StepCount];
+ComPtr<ID3D11DepthStencilState> depthStates[StepCount][2]; // [1]: inside another mirror
 
 bool Check(HRESULT result, int line)
 {
@@ -64,7 +82,7 @@ bool Check(HRESULT result, int line)
 
 bool CreateDeviceObjects(ID3D11Device* newDevice)
 {
-    if (device.Get() == newDevice && depthStates[StepCount - 1])
+    if (device.Get() == newDevice && depthStates[StepCount - 1][1])
         return true;
     device = newDevice;
     openTimer = nullptr;
@@ -82,7 +100,8 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
     raster.CullMode = D3D11_CULL_NONE;
     raster.MultisampleEnable = TRUE;
     TRY(device->CreateRasterizerState(&raster, &plain));
-    // Depth is reversed, so this is closer to the camera: the surface itself was drawn with other rounding.
+    // Only for Count, where the surface itself is there too, drawn with other rounding. Depth is reversed, so this is
+    // closer to the camera. Never for what is drawn: a frame can be less than a millimetre in front of its mirror.
     raster.DepthBias = 1024;
     raster.SlopeScaledDepthBias = 0.02f;
     TRY(device->CreateRasterizerState(&raster, &inFront));
@@ -99,19 +118,19 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
     TRY(device->CreateBlendState(&blend, &multiply));
 
     for (int step = 0; step < StepCount; step++)
-    {
-        CD3D11_DEPTH_STENCIL_DESC desc(D3D11_DEFAULT);
-        const bool tested = step == MarkVisible || step == Paint;
-        desc.DepthFunc = tested ? D3D11_COMPARISON_GREATER_EQUAL : D3D11_COMPARISON_ALWAYS;
-        desc.DepthWriteMask = step == MarkVisible ? D3D11_DEPTH_WRITE_MASK_ZERO : D3D11_DEPTH_WRITE_MASK_ALL;
-        desc.StencilEnable = TRUE;
-        desc.StencilReadMask = desc.StencilWriteMask = Mark;
-        desc.FrontFace.StencilFunc = step == MarkVisible ? D3D11_COMPARISON_ALWAYS : D3D11_COMPARISON_EQUAL;
-        desc.FrontFace.StencilPassOp = step == MarkVisible ? D3D11_STENCIL_OP_REPLACE
-            : step == Restore ? D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_KEEP;
-        desc.BackFace = desc.FrontFace;
-        TRY(device->CreateDepthStencilState(&desc, &depthStates[step]));
-    }
+        for (int inside = 0; inside < 2; inside++)
+        {
+            CD3D11_DEPTH_STENCIL_DESC desc(D3D11_DEFAULT);
+            desc.DepthFunc = step == Mark || step == Paint || step == Count ? D3D11_COMPARISON_GREATER_EQUAL : D3D11_COMPARISON_ALWAYS;
+            desc.DepthWriteMask = step == Mark || step == Count ? D3D11_DEPTH_WRITE_MASK_ZERO : D3D11_DEPTH_WRITE_MASK_ALL;
+            desc.StencilEnable = TRUE;
+            // The main camera's image can have other values than 0 from the game.
+            desc.FrontFace.StencilFunc = !inside && (step == Mark || step == Paint || step == Count) ? D3D11_COMPARISON_ALWAYS : D3D11_COMPARISON_EQUAL;
+            desc.FrontFace.StencilPassOp = step == Mark ? inside ? D3D11_STENCIL_OP_INCR_SAT : D3D11_STENCIL_OP_REPLACE
+                : step == Restore ? inside ? D3D11_STENCIL_OP_DECR_SAT : D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_KEEP;
+            desc.BackFace = desc.FrontFace;
+            TRY(device->CreateDepthStencilState(&desc, &depthStates[step][inside]));
+        }
 
     CD3D11_QUERY_DESC disjointDesc(D3D11_QUERY_TIMESTAMP_DISJOINT), timeDesc(D3D11_QUERY_TIMESTAMP);
     for (auto& timer : timers)
@@ -120,6 +139,12 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
         TRY(device->CreateQuery(&disjointDesc, &timer.disjoint));
         TRY(device->CreateQuery(&timeDesc, &timer.begin));
         TRY(device->CreateQuery(&timeDesc, &timer.end));
+    }
+    CD3D11_QUERY_DESC countDesc(D3D11_QUERY_OCCLUSION);
+    for (auto& counter : counters)
+    {
+        counter = {};
+        TRY(device->CreateQuery(&countDesc, &counter.query));
     }
     return true;
 }
@@ -228,10 +253,30 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     const CD3D11_VIEWPORT viewport(0.f, 0.f, (float)size.Width, (float)size.Height);
     context->RSSetViewports(1, &viewport);
     const auto step = command.step;
-    context->RSSetState(step == MarkVisible || step == Paint ? inFront.Get() : plain.Get());
-    context->OMSetBlendState(command.tint ? multiply.Get() : step == ClearInside || step == Paint ? withColor.Get() : noColor.Get(), nullptr, ~0u);
-    context->OMSetDepthStencilState(depthStates[step].Get(), Mark);
+    context->RSSetState(step == Count ? inFront.Get() : plain.Get());
+    context->OMSetBlendState(command.tint ? multiply.Get() : (step == Clear || step == Paint) && command.values.color[3] > 0 ? withColor.Get() : noColor.Get(), nullptr, ~0u);
+    const bool ofMirror = step <= Restore, inside = command.depth > (ofMirror ? 1 : 0);
+    const UINT8 value = ValueOf(step == Mark && inside ? command.depth - 1 : command.depth);
+    context->OMSetDepthStencilState(depthStates[step][inside].Get(), value);
+
+    Counter* counter = nullptr;
+    if (command.key)
+        for (auto& candidate : counters)
+            if (!candidate.busy)
+            {
+                counter = &candidate;
+                break;
+            }
+    if (counter)
+    {
+        counter->busy = true;
+        counter->key = command.key;
+        counter->samples = size.SampleDesc.Count;
+        context->Begin(counter->query.Get());
+    }
     context->Draw(4, 0);
+    if (counter)
+        context->End(counter->query.Get());
     return true;
 }
 
@@ -255,6 +300,20 @@ void CollectTimes(ID3D11DeviceContext* context)
     }
 }
 
+void CollectCounts(ID3D11DeviceContext* context)
+{
+    for (auto& counter : counters)
+    {
+        UINT64 passed;
+        if (!counter.busy || context->GetData(counter.query.Get(), &passed, sizeof passed, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            continue;
+        counter.busy = false;
+        std::lock_guard lock(countsLock);
+        if (counts.size() < 4096) // nobody takes them
+            counts.push_back({counter.key, int(passed / counter.samples)});
+    }
+}
+
 void CloseTimer(ID3D11DeviceContext* context)
 {
     if (!openTimer)
@@ -274,6 +333,7 @@ void __stdcall OnMirrorEvent(int id)
     {
         CloseTimer(context.Get());
         CollectTimes(context.Get());
+        CollectCounts(context.Get());
         for (auto& timer : timers)
         {
             if (timer.busy)
@@ -321,8 +381,9 @@ EXPORT void MirrorReleaseTint(ID3D11ShaderResourceView* view)
 }
 
 // corners: 4 positions in clip space, in order around the mirror. Returns the event ID to issue.
+// key: 0, or for Mark and Count, to have the visible pixels counted, see MirrorTakeCount.
 // tint: null, or for Restore, with its corners in the same order: (0, 0), (1, 0), (1, 1), (0, 1).
-EXPORT int MirrorDraw(const float* corners, const float* color, int step, ID3D11ShaderResourceView* tint)
+EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, INT64 key, ID3D11ShaderResourceView* tint)
 {
     const int index = nextCommand;
     nextCommand = (nextCommand + 1) % RingSize;
@@ -330,12 +391,33 @@ EXPORT int MirrorDraw(const float* corners, const float* color, int step, ID3D11
     memcpy(command.values.corners, corners, sizeof command.values.corners);
     memcpy(command.values.color, color, sizeof command.values.color);
     // Moved to the far plane. All corners, so nothing gets clipped that was marked.
-    if (step == ClearInside)
+    if (step == Clear)
         for (auto& corner : command.values.corners)
             corner[2] = 0;
     command.step = step;
+    command.depth = depth;
+    command.key = key;
     command.tint = tint;
     return index;
+}
+
+// How many pixels of a mirror were visible, a few frames ago. The oldest first. Returns 0 if there is no other.
+EXPORT int MirrorTakeCount(INT64* key, int* pixels)
+{
+    static std::vector<Count> taken;
+    static size_t next;
+    if (next == taken.size())
+    {
+        taken.clear();
+        next = 0;
+        std::lock_guard lock(countsLock);
+        taken.swap(counts);
+    }
+    if (next == taken.size())
+        return 0;
+    *key = taken[next].key;
+    *pixels = taken[next++].pixels;
+    return 1;
 }
 
 // GPU time of everything between the two time events since the last call, and how many pairs that were.

@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using CRC3D_RenderOptimize.Common;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Decals;
 
 /// <summary>
 /// URP's decal feature makes every camera draw the opaque scene an extra time (the DepthNormals
@@ -35,8 +36,6 @@ internal static class DecalPrepass
     private static object gameCopyDepth; // before we changed it
     private static ScriptableRendererFeature feature;
 
-    /// <summary>For testing: decals disappear.</summary>
-    public static bool Always;
     public static int LiveCount => live.Count;
     public static bool Skipping { get; private set; }
 
@@ -173,7 +172,7 @@ internal static class DecalPrepass
         try
         {
             FindFeature();
-            bool skip = feature != null && (Always || !AnyDecalInUse());
+            bool skip = feature != null && !AnyDecalInUse();
             if (skip != Skipping)
                 Switch(skip);
             if (Skipping)

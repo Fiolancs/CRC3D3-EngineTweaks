@@ -340,7 +340,7 @@ void __stdcall OnRenderEvent(int index)
 }
 
 EXPORT void* CullGetRenderEvent() { return (void*)&OnRenderEvent; }
-EXPORT int CullGetVersion() { return 7; }
+EXPORT int CullGetVersion() { return 12; }
 EXPORT int CullGetCapacity() { return Capacity; }
 EXPORT int CullTakeError() { return lastError.exchange(0); }
 

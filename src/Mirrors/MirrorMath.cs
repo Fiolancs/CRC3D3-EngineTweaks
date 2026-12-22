@@ -1,14 +1,16 @@
 using System;
+using CRC3D_RenderOptimize.Common;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Mirrors;
 
-/// <summary>What one viewer sees, directly or through mirrors, limited to a rectangle of the screen.</summary>
+/// <summary>What one viewer sees, directly or through mirrors, limited to a part of the screen.</summary>
 internal struct MirrorView
 {
     public Matrix4x4 View, Projection;
     public Vector3 Eye;
     public Vector4 Window; // min x, min y, max x, max y in normalized device coordinates (-1..1)
+    public Vector4[] Outline; // the lines around that part as planes over clip space, facing inwards. Null: only the window
     public Vector4 Plane;  // of the mirror looked through; only its front side can be seen
     public Vector4[] Cone; // from the eye through the mirror's edges. The window is only the rectangle around it.
     public float MaxDistance; // along the view direction, 0: no limit
@@ -19,7 +21,6 @@ internal struct MirrorView
 /// <summary>Projection of mirrors. Nothing here calls into the engine, so test/ can run it without the game.</summary>
 internal static class MirrorMath
 {
-    private const int MaxCorners = 12;
     // Added around the window, for filtering and distortion in the mirror's shader.
     private const float WindowMargin = 0.02f;
     private const float ConeMargin = 0.05f; // of the mirror's size
@@ -81,8 +82,8 @@ internal static class MirrorMath
         return result;
     }
 
-    /// <summary>The view through a mirror that covers the given window and cone of the viewer.</summary>
-    public static MirrorView Through(in MirrorView viewer, Vector4 plane, Vector4 window, Vector4[] cone, float maxDistance)
+    /// <summary>The view through a mirror that covers the given window, outline and cone of the viewer.</summary>
+    public static MirrorView Through(in MirrorView viewer, Vector4 plane, Vector4 window, Vector4[] outline, Vector4[] cone, float maxDistance)
     {
         Matrix4x4 reflection = Reflection(plane);
         return new MirrorView
@@ -91,6 +92,7 @@ internal static class MirrorMath
             Projection = viewer.Projection,
             Eye = reflection.MultiplyPoint3x4(viewer.Eye),
             Window = window,
+            Outline = outline,
             Plane = plane,
             Cone = Array.ConvertAll(cone, side => Reflect(reflection, side)),
             MaxDistance = maxDistance,
@@ -98,57 +100,81 @@ internal static class MirrorMath
     }
 
     /// <summary>
-    /// Projects a mirror's four corners (in order around it) onto the screen and clips them to what the
-    /// viewer sees. Returns the covered area as a share of the screen, 0 if nothing is visible.
+    /// Projects a mirror's four corners (in order around it) onto the screen and clips them to what the viewer sees:
+    /// through another mirror, that is what lies in front of that one and inside its outline. Returns the covered area
+    /// as a share of the screen, 0 if nothing is visible.
     /// </summary>
-    public static float Project(in MirrorView viewer, Vector3[] corners, out Vector4 window)
+    public static float Project(in MirrorView viewer, Vector3[] corners, out Vector4 window, out Vector4[] outline)
     {
         window = default;
-        Span<Vector4> points = stackalloc Vector4[MaxCorners], clipped = stackalloc Vector4[MaxCorners];
-        Matrix4x4 matrix = viewer.Projection * viewer.View;
-        int count = corners.Length;
-        for (int i = 0; i < count; i++)
+        outline = null;
+        ReadOnlySpan<Vector4> sides = viewer.Outline ?? stackalloc Vector4[]
         {
-            points[i] = matrix * new Vector4(corners[i].x, corners[i].y, corners[i].z, 1);
-        }
-        // In front of the eye, then the four sides of the window. As planes over (x, y, z, w).
-        Span<Vector4> sides = stackalloc Vector4[]
-        {
-            new Vector4(0, 0, 0, 1), new Vector4(1, 0, 0, -viewer.Window.x), new Vector4(-1, 0, 0, viewer.Window.z),
+            new Vector4(1, 0, 0, -viewer.Window.x), new Vector4(-1, 0, 0, viewer.Window.z),
             new Vector4(0, 1, 0, -viewer.Window.y), new Vector4(0, -1, 0, viewer.Window.w),
         };
-        for (int side = 0; side < sides.Length && count > 0; side++)
-        {
-            float bias = side == 0 ? -1e-3f : 0;
-            int next = 0;
-            for (int i = 0; i < count; i++)
-            {
-                Vector4 a = points[i], b = points[(i + 1) % count];
-                float da = Vector4.Dot(sides[side], a) + bias, db = Vector4.Dot(sides[side], b) + bias;
-                if (da >= 0)
-                    clipped[next++] = a;
-                if (da >= 0 != db >= 0)
-                    clipped[next++] = a + (b - a) * (da / (da - db));
-            }
-            count = next;
-            Span<Vector4> swap = points;
-            points = clipped;
-            clipped = swap;
-        }
+        // Each cut adds one corner at most.
+        int most = corners.Length + sides.Length + 2;
+        Span<Vector4> points = stackalloc Vector4[most], spare = stackalloc Vector4[most];
+        int count = corners.Length;
+        for (int i = 0; i < count; i++)
+            points[i] = new Vector4(corners[i].x, corners[i].y, corners[i].z, 1);
+        Clip(ref points, ref spare, ref count, viewer.Plane);
+        Matrix4x4 matrix = viewer.Projection * viewer.View;
+        for (int i = 0; i < count; i++)
+            points[i] = matrix * points[i];
+        Clip(ref points, ref spare, ref count, new Vector4(0, 0, 0, 1), -1e-3f); // in front of the eye
+        foreach (Vector4 side in sides)
+            Clip(ref points, ref spare, ref count, side);
         if (count < 3)
             return 0;
 
         float area = 0;
         window = new Vector4(1, 1, -1, -1);
         for (int i = 0; i < count; i++)
+            points[i] /= points[i].w;
+        for (int i = 0; i < count; i++)
         {
-            Vector4 a = points[i] / points[i].w, b = points[(i + 1) % count] / points[(i + 1) % count].w;
+            Vector4 a = points[i], b = points[(i + 1) % count];
             area += a.x * b.y - b.x * a.y;
             window = new Vector4(Math.Min(window.x, a.x), Math.Min(window.y, a.y), Math.Max(window.z, a.x), Math.Max(window.w, a.y));
+        }
+        outline = new Vector4[count];
+        for (int i = 0; i < count; i++)
+        {
+            Vector4 a = points[i], b = points[(i + 1) % count];
+            float x = (b.x - a.x) * Math.Sign(area), y = (b.y - a.y) * Math.Sign(area);
+            float length = (float)Math.Sqrt(x * x + y * y);
+            // Two corners in the same place give no direction: no limit then.
+            outline[i] = length < 1e-6f ? new Vector4(0, 0, 0, 1) : new Vector4(-y, x, 0, y * a.x - x * a.y) / length;
         }
         // Shoelace gives twice the area, and the screen is 2 x 2.
         return Math.Abs(area) / 8;
     }
+
+    // Cuts off what is behind a plane. The result is in points again.
+    private static void Clip(ref Span<Vector4> points, ref Span<Vector4> spare, ref int count, Vector4 plane, float bias = 0)
+    {
+        int next = 0;
+        for (int i = 0; i < count; i++)
+        {
+            Vector4 a = points[i], b = points[(i + 1) % count];
+            float da = Vector4.Dot(plane, a) + bias, db = Vector4.Dot(plane, b) + bias;
+            if (da >= 0)
+                spare[next++] = a;
+            if (da >= 0 != db >= 0)
+                spare[next++] = a + (b - a) * (da / (da - db));
+        }
+        count = next;
+        Span<Vector4> swap = points;
+        points = spare;
+        spare = swap;
+    }
+
+    /// <summary>A window in pixels: min x, min y, max x, max y, from the bottom of the screen.</summary>
+    public static Vector4 Pixels(Vector4 window, int width, int height, int margin) => new(
+        Math.Max(0, (float)Math.Floor((window.x + 1) / 2 * width) - margin), Math.Max(0, (float)Math.Floor((window.y + 1) / 2 * height) - margin),
+        Math.Min(width, (float)Math.Ceiling((window.z + 1) / 2 * width) + margin), Math.Min(height, (float)Math.Ceiling((window.w + 1) / 2 * height) + margin));
 
     /// <summary>View projection matrix whose frustum is only the window.</summary>
     public static Matrix4x4 Cropped(in MirrorView view)

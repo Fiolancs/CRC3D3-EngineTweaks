@@ -2,10 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Bg.OcclusionCulling;
+using CRC3D_RenderOptimize.Common;
 using HarmonyLib;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Culling;
 
 /// <summary>
 /// Everything that touches the game's own occlusion culling. While ours runs, the game's native renderer

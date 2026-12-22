@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
+using CRC3D_RenderOptimize.Common;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D_RenderOptimize.Mirrors;
 
 /// <summary>
 /// The game's culling, if it is the one that runs, only knows its own views. It hides rooms that are only seen in a

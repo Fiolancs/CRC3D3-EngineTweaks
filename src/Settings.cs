@@ -1,4 +1,6 @@
 using BepInEx.Configuration;
+using CRC3D_RenderOptimize.Culling;
+using CRC3D_RenderOptimize.Mirrors;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize;
@@ -11,10 +13,8 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<bool> Culling = config.Bind("Culling", "Enabled", true,
         "Our GPU culling hides single objects, and the game's own occlusion culling is stopped.");
     public readonly ConfigEntry<bool> Mirrors = config.Bind("Mirrors", "Enabled", true,
-        "Render mirrors our way: only what can be seen in them, mirrors in mirrors, and the largest one without a texture.");
+        "Render mirrors our way: only what can be seen in them, mirrors in mirrors, and without textures.");
 
-    public readonly ConfigEntry<bool> DecalsAlways = config.Bind("DecalPrepass", "AlwaysSkip", false,
-        "For testing: skip them even if there are decals, which disappear.");
     public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", new KeyboardShortcut(KeyCode.F10),
         "Turns all modifications off, as if this plugin was not installed, and on again.");
     public readonly ConfigEntry<int> HideAfter = config.Bind("Culling", "HideAfter", 2, new ConfigDescription(
@@ -33,17 +33,16 @@ internal sealed class Settings(ConfigFile config)
         new AcceptableValueRange<float>(1f, 10f)));
 
     public readonly ConfigEntry<int> MirrorDepth = config.Bind("Mirrors", "MaxDepth", 6, new ConfigDescription(
-        "How many mirrors deep a reflection goes, and the most views rendered for one mirror. Beyond it a mirror is black. " +
-        "1: no mirrors in mirrors, the cheapest.", new AcceptableValueRange<int>(1, 12)));
+        "How many mirrors deep a reflection goes, and how many views are drawn on average for each mirror you look at. Beyond it a mirror looks switched off. " +
+        "1: no mirrors in mirrors, the cheapest.", new AcceptableValueRange<int>(1, 32)));
+    public readonly ConfigEntry<int> MirrorLimit = config.Bind("Mirrors", "MaxMirrors", 0, new ConfigDescription(
+        "How many mirrors in view can be on at once, the nearest first. 0: what the game's mirror quality allows, High 2 and the " +
+        "others 1. Mirrors stay off if the quality is Off.", new AcceptableValueRange<int>(0, 8)));
+    public readonly ConfigEntry<int> MirrorDistance = config.Bind("Mirrors", "Distance", 0, new ConfigDescription(
+        "Metres that mirrors reflect at least. Farther objects are left out, so more costs time in every mirror. 0: the game's distance, usually 30.",
+        new AcceptableValueRange<int>(0, 1000)));
     public readonly ConfigEntry<float> MirrorMinPixels = config.Bind("Mirrors", "MinArea", 100f, new ConfigDescription(
-        "Mirrors that cover fewer pixels of the screen than this are black.", new AcceptableValueRange<float>(0f, 10000f)));
-
-    public readonly ConfigEntry<bool> StencilMirror = config.Bind("Mirrors", "Stencil", true,
-        "Prototype: draw the largest mirror straight into the image instead of a texture. Mirrors inside it are black.");
-    public readonly ConfigEntry<bool> MirrorMaskOnly = config.Bind("Mirrors", "MaskOnly", false,
-        "For testing: fill the visible part of the largest mirror with one colour.");
-    public readonly ConfigEntry<bool> MirrorShowEarly = config.Bind("Mirrors", "ShowEarly", false,
-        "For testing, if objects are missing in the largest mirror: switch them on before the main camera's culling, not after it.");
+        "Mirrors of which fewer pixels than this can be seen look switched off, also those in mirrors.", new AcceptableValueRange<float>(0f, 2000f)));
 
     public readonly ConfigEntry<KeyboardShortcut> WindowKey = config.Bind("Window", "Key", new KeyboardShortcut(KeyCode.F9),
         "Opens and closes the settings window.");
@@ -54,16 +53,14 @@ internal sealed class Settings(ConfigFile config)
 
     public void Apply()
     {
-        DecalPrepass.Always = DecalsAlways.Value;
         GpuCulling.HideAfter = HideAfter.Value;
         GpuCulling.MinPixels = MinPixels.Value;
         GpuCulling.CullShadows = CullShadows.Value;
         GpuCulling.CharacterRadius = CharacterRadius.Value;
         GpuCulling.ShadowDrop = ShadowDrop.Value;
         MirrorViews.MaxDepth = MirrorDepth.Value;
+        MirrorViews.LimitOverride = MirrorLimit.Value;
+        MirrorViews.LeastDistance = MirrorDistance.Value;
         MirrorViews.MinPixels = MirrorMinPixels.Value;
-        StencilMirrors.Enabled = StencilMirror.Value;
-        StencilMirrors.MaskOnly = MirrorMaskOnly.Value;
-        StencilMirrors.ShowEarly = MirrorShowEarly.Value;
     }
 }

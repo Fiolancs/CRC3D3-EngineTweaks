@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Logging;
+using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Culling;
+using CRC3D_RenderOptimize.Decals;
+using CRC3D_RenderOptimize.Mirrors;
 using HarmonyLib;
 
 namespace CRC3D_RenderOptimize;

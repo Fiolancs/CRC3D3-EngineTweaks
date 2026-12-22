@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace CRC3D_RenderOptimize;
 
-[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.16")]
+[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.26")]
 public class Plugin : BaseUnityPlugin
 {
     // Nothing here may depend on this component staying alive: unless BepInEx's HideManagerGameObject
