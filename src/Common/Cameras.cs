@@ -68,7 +68,6 @@ internal static class Cameras
             Limit?.Invoke(ref cameraData);
             return;
         }
-        DepthTests.BeforeMain(ref cameraData);
         BeforeMain?.Invoke(ref cameraData);
     }
 

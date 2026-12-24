@@ -354,6 +354,7 @@ void __stdcall OnMirrorEvent(int id)
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
+EXPORT int MirrorGetVersion() { return 17; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.

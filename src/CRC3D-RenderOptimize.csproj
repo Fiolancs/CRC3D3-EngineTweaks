@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>CRC3D_RenderOptimize</AssemblyName>
     <Product>CRC3D RenderOptimize</Product>
-    <Version>0.0.40</Version>
+    <Version>0.0.41</Version>
     <!-- The game's assemblies name newer framework versions than netstandard2.1. The game supplies its own. -->
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <LangVersion>latest</LangVersion>
@@ -31,7 +31,7 @@
 
   <!-- Built by native\build.cmd -->
   <ItemGroup>
-    <None Include="..\native\bin\CRC3D_Culling.dll" Link="CRC3D_Culling.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\native\bin\CRC3D_Mirrors.dll" Link="CRC3D_Mirrors.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

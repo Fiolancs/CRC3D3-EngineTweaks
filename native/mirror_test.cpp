@@ -211,7 +211,7 @@ struct NestedTest
 int main(int count_, char**)
 {
     const bool same = count_ > 1; // any argument: shows that the test finds a sky that is not pushed back
-    auto lib = LoadLibraryA("CRC3D_Culling.dll"); if (!lib) { puts("no dll"); return 1; }
+    auto lib = LoadLibraryA("CRC3D_Mirrors.dll"); if (!lib) { puts("no dll"); return 1; }
     auto event = (void(__stdcall*)(int))((void* (*)())GetProcAddress(lib, "MirrorGetRenderEvent"))();
     auto create = (int (*)(ID3D11Resource*))GetProcAddress(lib, "MirrorCreate");
     auto draw = (DrawFunction)GetProcAddress(lib, "MirrorDraw");
@@ -352,7 +352,7 @@ int main(int count_, char**)
     // An RTX 3080 Ti averages the samples of a pixel when it multiplies 8 bit MSAA colors, WARP does not. The game has the other format.
     Expect(tinted > 100000 && !tintOffHdr && tintOff * 200 < tinted, "tint");
     NestedTest nestedTest{dev.Get(), ctx.Get(), event, draw, same, vs, ps, cb, rs, normal, masked}; nestedTest.Run();
-    // The culling has a timer of its own that overlaps.
+    // Whoever else measures time, such as a profiler, overlaps.
     CD3D11_QUERY_DESC outerDesc(D3D11_QUERY_TIMESTAMP_DISJOINT); ComPtr<ID3D11Query> outer; dev->CreateQuery(&outerDesc, &outer);
     float ms = 0, total = 0; int count = 0; const auto start = std::chrono::steady_clock::now(); ctx->Flush();
     while (count == 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) { ctx->Begin(outer.Get()); event(10000); ctx->End(outer.Get()); event(10001); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); count += time(&ms); total += ms; }

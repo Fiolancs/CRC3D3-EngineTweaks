@@ -36,7 +36,6 @@ internal static class Mods
         if (!Mirrors.Update(On))
             return false;
         Cameras.TakeFrames();
-        DepthTests.ResetCounts();
         MirrorViews.ResetCounts();
         if (!Mirrors.On)
             CheckPatches();
@@ -48,7 +47,6 @@ internal static class Mods
         Cameras.Install(owner.Harmony);
         HiddenRenderers.Install();
         Native.Open(folder);
-        DepthTests.Install();
         MirrorViews.Install(owner);
     }
 
@@ -60,7 +58,6 @@ internal static class Mods
         }
         finally
         {
-            DepthTests.Uninstall();
             Cameras.Uninstall();
         }
     }
@@ -77,6 +74,6 @@ internal static class Mods
     public static string DescribeAndReset()
     {
         int frames = Math.Max(1, Cameras.TakeFrames());
-        return Mirrors.Works ? $"mirrors: {MirrorViews.DescribeAndReset(frames)} | {DepthTests.DescribeAndReset(frames)}" : "mirrors: the game's";
+        return Mirrors.Works ? $"mirrors: {MirrorViews.DescribeAndReset(frames)}" : "mirrors: the game's";
     }
 }

@@ -2,14 +2,16 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace CRC3D_RenderOptimize.Common;
 
-/// <summary>The DLL with everything that needs Direct3D: the depth tests and the mirror masks. See native/.</summary>
+/// <summary>The DLL that draws the mirror masks with Direct3D. See native/.</summary>
 internal static class Native
 {
-    private const string FileName = "CRC3D_Culling.dll";
-    private const int Version = 16;
+    private const string FileName = "CRC3D_Mirrors.dll";
+    private const int Version = 17;
     private static IntPtr library;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -28,6 +30,9 @@ internal static class Native
     {
         if (library != IntPtr.Zero)
             return;
+        // The DLL would take the pointers of any other for those of Direct3D 11.
+        if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11)
+            throw new NotSupportedException($"needs Direct3D 11, not {SystemInfo.graphicsDeviceType}");
         string path = Path.Combine(folder, FileName);
         if (!File.Exists(path))
             throw new FileNotFoundException($"{FileName} has to be next to the plugin, in {folder}");
@@ -35,7 +40,7 @@ internal static class Native
         if (opened == IntPtr.Zero)
             throw new Win32Exception(Marshal.GetLastWin32Error());
         // Earlier versions had the same file name with other parameters.
-        IntPtr version = GetProcAddress(opened, "CullGetVersion");
+        IntPtr version = GetProcAddress(opened, "MirrorGetVersion");
         if (version == IntPtr.Zero || Marshal.GetDelegateForFunctionPointer<GetIntFunction>(version)() != Version)
             throw new InvalidOperationException($"{FileName} is from another version, copy both files");
         library = opened;

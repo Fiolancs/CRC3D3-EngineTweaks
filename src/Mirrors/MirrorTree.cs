@@ -148,7 +148,7 @@ internal static class MirrorTree
         if (now - mirror.Counted > Hold)
             mirror.SmallSince = -1;
         mirror.Counted = now;
-        // One that is hidden from the main camera and still chosen is about to come into view, see MirrorViews.Choose.
+        // One that is chosen although nothing of it is visible may be about to come into view, see MirrorViews.Choose.
         bool small = pixels < mirror.Limit && !(mirror.Direct && pixels == 0);
         mirror.SmallSince = !small ? -1 : mirror.SmallSince < 0 ? now : mirror.SmallSince;
         if (known.Count <= MaxKnown)

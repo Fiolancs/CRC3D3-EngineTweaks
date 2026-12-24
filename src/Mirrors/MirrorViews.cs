@@ -16,15 +16,15 @@ namespace CRC3D_RenderOptimize.Mirrors;
 /// Here a mirror's camera only gets the part of its view that falls into the mirror as projected on the screen.
 /// Mirrors seen in it are rendered first, the same way and limited to their part of that part. Beyond the depth
 /// limit, or below the minimum size on screen, a mirror looks switched off. Which mirrors are hidden behind something comes
-/// from our own depth tests.
+/// from the game's occlusion culling.
 ///
 /// That is for textures. The main camera's mirrors need none, see StencilMirror. This class also decides which
 /// mirrors are on, and knows how to look through one.
 /// </summary>
 internal static class MirrorViews
 {
-    private const float VisibleHold = 0.3f; // seconds
-    private const float RevealMargin = 1f; // metres around a hidden mirror that may be visible before it counts as nearly in view
+    private const float NewFor = 0.3f; // seconds, as long as the game keeps a mirror on after it was last seen
+    private const float JumpDistance = 2f, JumpAngle = 25f; // from one frame to the next
     private const int MaxDirect = 4;
     public static readonly int MainTex = Shader.PropertyToID("_MainTex");
 
@@ -57,36 +57,30 @@ internal static class MirrorViews
         public float Share; // of the screen
     }
 
-    private sealed class Request
-    {
-        public readonly List<long> Keys = [];
-        public bool Nested; // in the view of a mirror, otherwise in the main camera's
-    }
-
-    // From the main camera: tested and visible, not tested yet, hidden but nearly in view, hidden.
-    private enum Sight { Seen, Unknown, Near, Hidden }
+    // Hidden mirrors are left out. One that has just come into the view is new: whether it is hidden is not known yet.
+    private enum Sight { Seen, New }
 
     private static readonly Stack<Child> spare = [];
-    private static readonly Stack<Request> spareRequests = [];
-    private static readonly DepthTestUser tester = new(AddBoxes, Receive, Jumped, reason => self.Fail(reason));
     private static readonly List<(Mirror_2DandOculus Mirror, float Distance, Sight Sight)> inView = [];
     private static readonly HashSet<Mirror_2DandOculus> chosen = [];
     private static readonly List<Mirror_2DandOculus> switchedOff = [];
     private static readonly List<(Renderer Renderer, bool WasOff)> hiddenSurfaces = [];
-    private static readonly List<(long Key, Bounds Bounds)> mainBoxes = [];
+    private static readonly Dictionary<Mirror_2DandOculus, (float Since, int Frame)> known = []; // since when each is in view
     private static readonly Vector3[] corners = new Vector3[4];
     private static readonly List<Renderer> renderers = [];
     private static readonly Dictionary<int, Camera> cameras = [];
-    private static readonly Dictionary<long, (float Seen, float Tested)> lastSeen = [];
-    private static readonly List<Bounds> nestedBounds = [];
     private static readonly float[] cullDistances = new float[32];
 
     private static Feature self;
-    private static NestedTestPass nestedPass;
     private static FieldInfo occlusionSource, enabledMirrors, reflectCamera, mirrorRenderer, onMaterial, offMaterial, offReplacement, planeOffset;
     private static FieldInfo configOff, cullDistance, layerMask, noShadows, updateDistance, isShowing;
     private static HashSet<Mirror_2DandOculus> budgetWinners;
     private static Func<int> getBudget;
+    private static Func<Mirror_2DandOculus, Camera, bool> isOccluded;
+    private static bool askingGame;
+    private static Vector3 lastPosition;
+    private static Quaternion lastRotation;
+    private static float lastFieldOfView;
     private static Action<Mirror_2DandOculus, bool> showMirror;
     private static Action<Mirror_2DandOculus> forgetDestroyedCameras;
     private static bool timing;
@@ -112,7 +106,7 @@ internal static class MirrorViews
     /// <summary>How far mirrors reflect at least, in metres. 0: as far as the game wants.</summary>
     public static float LeastDistance;
     public static int GameLimit => getBudget == null ? 0 : getBudget();
-    private static bool Active => self.Works && DepthTests.Problem == null && Cameras.IsMainActive;
+    private static bool Active => self.Works && Cameras.IsMainActive;
 
     public static void Install(Feature owner)
     {
@@ -136,6 +130,7 @@ internal static class MirrorViews
         budgetWinners = (HashSet<Mirror_2DandOculus>)Field("s_BudgetWinners").GetValue(null);
         MethodInfo Method(string name) => AccessTools.DeclaredMethod(type, name) ?? throw new MissingMethodException(type.Name, name);
         getBudget = AccessTools.MethodDelegate<Func<int>>(Method("GetBudgetMaxCount"));
+        isOccluded = AccessTools.MethodDelegate<Func<Mirror_2DandOculus, Camera, bool>>(Method("IsOccludedByOcclusion"));
         showMirror = AccessTools.MethodDelegate<Action<Mirror_2DandOculus, bool>>(Method("ApplyMirrorAppearance"));
         forgetDestroyedCameras = AccessTools.MethodDelegate<Action<Mirror_2DandOculus>>(Method("PruneDestroyedCameraTextures"));
         owner.Harmony.Patch(Method("UpdateMirrorAppearance"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(UpdatingAppearance)));
@@ -143,11 +138,7 @@ internal static class MirrorViews
         owner.Harmony.Patch(Method("Reflection"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(BeforeReflection)),
             finalizer: new HarmonyMethod(typeof(MirrorViews), nameof(AfterReflection)));
         owner.Harmony.Patch(Method("SetOtherMirrorsStandIn"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(OtherMirrors)));
-        // Unity may forget that triangles are flipped when it runs a plugin event, and mirrors depend on that.
-        // So only when the mirror is finished.
-        nestedPass ??= new NestedTestPass { renderPassEvent = RenderPassEvent.AfterRendering + 10 };
         StencilMirror.Install();
-        DepthTests.Add(tester);
         Cameras.BeforeFrame = Choose;
         Cameras.Limit = Limit;
         Cameras.BeforeMain = BeforeMain;
@@ -161,12 +152,10 @@ internal static class MirrorViews
         Cameras.BeforeMain = null;
         RenderPipelineManager.endCameraRendering -= AfterCamera;
         SwitchOn();
-        DepthTests.Remove(tester);
         StencilMirror.Uninstall();
         NestedViews.Clear();
         chosen.Clear();
-        mainBoxes.Clear();
-        lastSeen.Clear();
+        known.Clear();
     }
 
     // ---- Which mirrors are on ----
@@ -183,34 +172,56 @@ internal static class MirrorViews
         return false;
     }
 
-    // Asked once more when the reflection is about to be rendered.
-    private static bool CheckingOcclusion(ref bool __result) => !Active || (__result = false);
+    // The game also asks right before it renders a reflection, but by then we have decided.
+    private static bool CheckingOcclusion(ref bool __result) => !Active || askingGame || (__result = false);
 
-    private static void Jumped()
+    // The game's own answer, a few frames old. It has one for every mirror, also for those that are off.
+    private static bool IsHidden(Mirror_2DandOculus mirror, Camera camera)
     {
-        lastSeen.Clear();
-        MirrorTree.Forget();
+        askingGame = true;
+        try
+        {
+            return isOccluded(mirror, camera);
+        }
+        finally
+        {
+            askingGame = false;
+        }
+    }
+
+    // After a jump of the camera nothing is known about what it sees.
+    private static void CheckJump(Camera camera)
+    {
+        camera.transform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
+        if ((position - lastPosition).sqrMagnitude > JumpDistance * JumpDistance || Quaternion.Angle(rotation, lastRotation) > JumpAngle
+            || Mathf.Abs(camera.fieldOfView - lastFieldOfView) > 10f)
+        {
+            known.Clear();
+            MirrorTree.Forget();
+        }
+        lastPosition = position;
+        lastRotation = rotation;
+        lastFieldOfView = camera.fieldOfView;
     }
 
     /// <summary>Before any camera renders. Switches on the mirrors that this picture of the main camera needs.</summary>
     private static void Choose(Camera camera)
     {
-        mainBoxes.Clear();
         if (!Active)
             return;
         try
         {
             NestedViews.Update();
+            CheckJump(camera);
             Look(camera);
-            // As many as the quality setting or ours allows of those that are visible. The first result takes a few
-            // frames, and until then a mirror counts as an extra one: which one is really visible is not known yet.
+            // As many as the quality setting or ours allows of those that are visible. New ones are extra, because
+            // which of them is really visible is not known yet.
             int limit = GameLimit;
             if (limit > 0 && LimitOverride > 0)
                 limit = LimitOverride;
             chosen.Clear();
             Take(Sight.Seen, limit);
-            Take(Sight.Unknown, limit > 0 ? Math.Max(limit, MaxDirect) : 0);
-            Take(Sight.Near, limit);
+            Take(Sight.New, limit > 0 ? Math.Max(limit, MaxDirect) : 0);
 
             budgetWinners.Clear();
             budgetWinners.UnionWith(chosen);
@@ -246,16 +257,16 @@ internal static class MirrorViews
             float limit = (float)updateDistance.GetValue(mirror);
             if (limit > 0 && distance > limit)
                 continue;
-            long key = mirror.GetInstanceID(), nearKey = long.MaxValue - key;
-            mainBoxes.Add((key, bounds));
-            bounds.Expand(2 * RevealMargin);
-            mainBoxes.Add((nearKey, bounds));
+            float now = Time.unscaledTime;
+            float since = known.TryGetValue(mirror, out (float Since, int Frame) last) && Time.frameCount - last.Frame <= 1 ? last.Since : now;
+            known[mirror] = (since, Time.frameCount);
+            bool hidden = IsHidden(mirror, camera);
+            if (hidden && now - since >= NewFor)
+                continue;
             // The game's own margin, so that two mirrors at the same distance do not take turns.
             if (chosen.Contains(mirror))
                 distance -= Mathf.Clamp(distance * 0.2f, 0.6f, 1f);
-            bool known = lastSeen.TryGetValue(key, out (float Seen, float Tested) last) && Time.unscaledTime - last.Tested <= VisibleHold;
-            inView.Add((mirror, distance, !known ? Sight.Unknown : Time.unscaledTime - last.Seen < VisibleHold ? Sight.Seen
-                : MayBeVisible(nearKey) ? Sight.Near : Sight.Hidden));
+            inView.Add((mirror, distance, hidden ? Sight.New : Sight.Seen));
         }
         inView.Sort((a, b) => a.Distance.CompareTo(b.Distance));
     }
@@ -447,8 +458,6 @@ internal static class MirrorViews
             if (currentView.MaxDistance > 0)
                 cameraData.maxShadowDistance = Math.Min(cameraData.maxShadowDistance,
                     MirrorMath.Reach(currentView) / Math.Max(0.1f, 1 - UniversalRenderPipeline.asset.cascadeBorder));
-            if (currentChildren.Count > 0)
-                cameraData.renderer.EnqueuePass(nestedPass);
         }
         catch (Exception exception)
         {
@@ -479,8 +488,6 @@ internal static class MirrorViews
         children.Sort((a, b) => b.Share.CompareTo(a.Share));
         foreach (Child child in children)
         {
-            if (!MayBeVisible(child.Key))
-                continue; // Behind something, whatever is drawn on it.
             if (depth >= MaxDepth || budget <= 0 || child.Share * screenPixels < MinPixels)
             {
                 blackened++;
@@ -782,74 +789,6 @@ internal static class MirrorViews
 
     /// <summary>The layers that a mirror shows.</summary>
     public static int MaskOf(Mirror_2DandOculus mirror) => (int)layerMask.GetValue(mirror);
-
-    // ---- Which mirrors are hidden behind something ----
-
-    private static Request NewRequest(bool nested)
-    {
-        Request request = spareRequests.Count > 0 ? spareRequests.Pop() : new Request();
-        request.Nested = nested;
-        return request;
-    }
-
-    private static object AddBoxes(DepthTests.BoxList boxes, ref RenderingData renderingData)
-    {
-        if (!Active || mainBoxes.Count == 0)
-            return null;
-        Request request = NewRequest(nested: false);
-        foreach ((long key, Bounds bounds) in mainBoxes)
-            if (boxes.Add(bounds.center, bounds.extents))
-                request.Keys.Add(key);
-        return request;
-    }
-
-    /// <summary>The mirrors inside the one being rendered, against the depth buffer of that view.</summary>
-    private sealed class NestedTestPass : ScriptableRenderPass
-    {
-        public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
-        {
-            if (!Active || current == null || renderingData.cameraData.camera != currentCamera)
-                return;
-            Request request = NewRequest(nested: true);
-            nestedBounds.Clear();
-            foreach (Child child in currentChildren)
-            {
-                if (child.Renderer == null)
-                    continue;
-                request.Keys.Add(child.Key);
-                nestedBounds.Add(child.Renderer.bounds);
-            }
-            DepthTests.TestOther(context, ref renderingData.cameraData, tester, request, nestedBounds);
-        }
-    }
-
-    private static void Receive(object given, DepthTests.Test test, uint[] results, int start)
-    {
-        Request request = (Request)given;
-        if (test != null)
-            foreach (long key in request.Keys)
-            {
-                uint state = results[start++] & 3;
-                // Off screen says nothing about what is in front of it.
-                if (request.Nested)
-                    SetTested(key, state != DepthTests.Occluded);
-                else if (state is DepthTests.OnScreen or DepthTests.Occluded)
-                    SetTested(key, state == DepthTests.OnScreen);
-            }
-        request.Keys.Clear();
-        spareRequests.Push(request);
-    }
-
-    private static void SetTested(long key, bool visible)
-    {
-        float now = Time.unscaledTime;
-        float seen = visible ? now : lastSeen.TryGetValue(key, out (float Seen, float Tested) last) ? last.Seen : float.MinValue;
-        lastSeen[key] = (seen, now);
-    }
-
-    // Not tested, or not for a while because it was out of view, counts as visible.
-    private static bool MayBeVisible(long key) => !lastSeen.TryGetValue(key, out (float Seen, float Tested) last)
-        || Time.unscaledTime - last.Tested > VisibleHold || Time.unscaledTime - last.Seen < VisibleHold;
 
     public static string DescribeAndReset(int frames)
     {
