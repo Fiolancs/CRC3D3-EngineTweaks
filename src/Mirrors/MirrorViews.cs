@@ -15,15 +15,15 @@ namespace CRC3D_RenderOptimize.Mirrors;
 ///
 /// Here a mirror's camera only gets the part of its view that falls into the mirror as projected on the screen.
 /// Mirrors seen in it are rendered first, the same way and limited to their part of that part. Beyond the depth
-/// limit, or below the minimum size on screen, a mirror looks switched off. Which mirrors are hidden behind something comes
-/// from the game's occlusion culling.
+/// limit, or below the minimum size on screen, a mirror looks switched off. A mirror is only on if enough
+/// of its pixels were visible in the last frames, as counted on the GPU.
 ///
 /// That is for textures. The main camera's mirrors need none, see StencilMirror. This class also decides which
 /// mirrors are on, and knows how to look through one.
 /// </summary>
 internal static class MirrorViews
 {
-    private const float NewFor = 0.3f; // seconds, as long as the game keeps a mirror on after it was last seen
+    private const float Hold = 0.3f; // seconds that a mirror stays on after it was last seen, and that a count means something
     private const float JumpDistance = 2f, JumpAngle = 25f; // from one frame to the next
     private const int MaxDirect = 4;
     public static readonly int MainTex = Shader.PropertyToID("_MainTex");
@@ -57,7 +57,7 @@ internal static class MirrorViews
         public float Share; // of the screen
     }
 
-    // Hidden mirrors are left out. One that has just come into the view is new: whether it is hidden is not known yet.
+    // Hidden mirrors are left out. One that has just come into the view is new: its first count is still on its way.
     private enum Sight { Seen, New }
 
     private static readonly Stack<Child> spare = [];
@@ -65,7 +65,7 @@ internal static class MirrorViews
     private static readonly HashSet<Mirror_2DandOculus> chosen = [];
     private static readonly List<Mirror_2DandOculus> switchedOff = [];
     private static readonly List<(Renderer Renderer, bool WasOff)> hiddenSurfaces = [];
-    private static readonly Dictionary<Mirror_2DandOculus, (float Since, int Frame)> known = []; // since when each is in view
+    private static readonly Dictionary<long, (float Seen, float Counted)> counts = []; // when each was last visible, and last counted
     private static readonly Vector3[] corners = new Vector3[4];
     private static readonly List<Renderer> renderers = [];
     private static readonly Dictionary<int, Camera> cameras = [];
@@ -96,9 +96,11 @@ internal static class MirrorViews
     private static List<Child> currentChildren;
     private static int screenPixels;
 
-    private static int direct, nested, blackened, deepest;
+    private static int direct, nested, blackened, deepest, lookedAt, foundHidden;
     private static float shares;
 
+    /// <summary>Mirrors in the main camera's view, and how many of them are hidden behind something.</summary>
+    public static (int All, int Hidden) InView { get; private set; }
     public static int MaxDepth;
     public static float MinPixels;
     /// <summary>How many mirrors can be on at once. 0: what the game's quality setting allows.</summary>
@@ -133,6 +135,7 @@ internal static class MirrorViews
         isOccluded = AccessTools.MethodDelegate<Func<Mirror_2DandOculus, Camera, bool>>(Method("IsOccludedByOcclusion"));
         showMirror = AccessTools.MethodDelegate<Action<Mirror_2DandOculus, bool>>(Method("ApplyMirrorAppearance"));
         forgetDestroyedCameras = AccessTools.MethodDelegate<Action<Mirror_2DandOculus>>(Method("PruneDestroyedCameraTextures"));
+        owner.Harmony.Patch(Method("EnsureBudgetWinnersThisFrame"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(PickingMirrors)));
         owner.Harmony.Patch(Method("UpdateMirrorAppearance"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(UpdatingAppearance)));
         owner.Harmony.Patch(Method("IsOccludedByOcclusion"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(CheckingOcclusion)));
         owner.Harmony.Patch(Method("Reflection"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(BeforeReflection)),
@@ -155,13 +158,17 @@ internal static class MirrorViews
         StencilMirror.Uninstall();
         NestedViews.Clear();
         chosen.Clear();
-        known.Clear();
+        counts.Clear();
     }
 
     // ---- Which mirrors are on ----
 
     // The game decides after each frame from what was visible in it, so a mirror that comes into view shows its
     // plain material first. We decide right before rendering, with the camera where it is.
+
+    // The game picks mirrors behind doors and walls too: its own test only knows some materials as solid, and lets
+    // every mirror pass that is seen from the side.
+    private static bool PickingMirrors() => !Active;
 
     private static bool UpdatingAppearance(Mirror_2DandOculus __instance, ref bool __result)
     {
@@ -175,7 +182,7 @@ internal static class MirrorViews
     // The game also asks right before it renders a reflection, but by then we have decided.
     private static bool CheckingOcclusion(ref bool __result) => !Active || askingGame || (__result = false);
 
-    // The game's own answer, a few frames old. It has one for every mirror, also for those that are off.
+    // The game's own answer. Only for when nothing is counted, because mirrors use textures.
     private static bool IsHidden(Mirror_2DandOculus mirror, Camera camera)
     {
         askingGame = true;
@@ -189,6 +196,27 @@ internal static class MirrorViews
         }
     }
 
+    /// <summary>How many pixels of a mirror were visible a few frames ago. Also called for mirrors in mirrors, which do not matter here.</summary>
+    public static void SetCount(long key, int pixels)
+    {
+        if (counts.TryGetValue(key, out (float Seen, float Counted) last))
+            // Too few would take the place of another mirror, and still look switched off.
+            counts[key] = (pixels >= Math.Max(1, MinPixels * MirrorTree.KeepShare) ? Time.unscaledTime : last.Seen, Time.unscaledTime);
+    }
+
+    // Null: hidden.
+    private static Sight? SightOf(Mirror_2DandOculus mirror, Camera camera)
+    {
+        if (!StencilMirror.Active)
+            return IsHidden(mirror, camera) ? null : Sight.Seen;
+        long key = mirror.GetInstanceID();
+        StencilMirror.InView.Add((mirror, (Vector3[])corners.Clone()));
+        if (!counts.TryGetValue(key, out (float Seen, float Counted) last))
+            counts[key] = last = (float.MinValue, float.MinValue);
+        float now = Time.unscaledTime;
+        return now - last.Counted > Hold ? Sight.New : now - last.Seen <= Hold ? Sight.Seen : null;
+    }
+
     // After a jump of the camera nothing is known about what it sees.
     private static void CheckJump(Camera camera)
     {
@@ -196,8 +224,9 @@ internal static class MirrorViews
         if ((position - lastPosition).sqrMagnitude > JumpDistance * JumpDistance || Quaternion.Angle(rotation, lastRotation) > JumpAngle
             || Mathf.Abs(camera.fieldOfView - lastFieldOfView) > 10f)
         {
-            known.Clear();
+            counts.Clear();
             MirrorTree.Forget();
+            StencilMirror.ForgetCounts();
         }
         lastPosition = position;
         lastRotation = rotation;
@@ -212,13 +241,14 @@ internal static class MirrorViews
         try
         {
             NestedViews.Update();
+            StencilMirror.TakeCounts();
             CheckJump(camera);
-            Look(camera);
             // As many as the quality setting or ours allows of those that are visible. New ones are extra, because
             // which of them is really visible is not known yet.
             int limit = GameLimit;
             if (limit > 0 && LimitOverride > 0)
                 limit = LimitOverride;
+            Look(camera, limit > 0);
             chosen.Clear();
             Take(Sight.Seen, limit);
             Take(Sight.New, limit > 0 ? Math.Max(limit, MaxDirect) : 0);
@@ -239,9 +269,14 @@ internal static class MirrorViews
         }
     }
 
-    private static void Look(Camera camera)
+    private static void Look(Camera camera, bool wanted)
     {
         inView.Clear();
+        StencilMirror.InView.Clear();
+        InView = default;
+        if (!wanted)
+            return;
+        int hidden = 0;
         MirrorView viewer = ViewOf(camera);
         foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
         {
@@ -257,17 +292,19 @@ internal static class MirrorViews
             float limit = (float)updateDistance.GetValue(mirror);
             if (limit > 0 && distance > limit)
                 continue;
-            float now = Time.unscaledTime;
-            float since = known.TryGetValue(mirror, out (float Since, int Frame) last) && Time.frameCount - last.Frame <= 1 ? last.Since : now;
-            known[mirror] = (since, Time.frameCount);
-            bool hidden = IsHidden(mirror, camera);
-            if (hidden && now - since >= NewFor)
+            if (SightOf(mirror, camera) is not { } sight)
+            {
+                hidden++;
                 continue;
+            }
             // The game's own margin, so that two mirrors at the same distance do not take turns.
             if (chosen.Contains(mirror))
                 distance -= Mathf.Clamp(distance * 0.2f, 0.6f, 1f);
-            inView.Add((mirror, distance, hidden ? Sight.New : Sight.Seen));
+            inView.Add((mirror, distance, sight));
         }
+        InView = (inView.Count + hidden, hidden);
+        lookedAt += InView.All;
+        foundHidden += hidden;
         inView.Sort((a, b) => a.Distance.CompareTo(b.Distance));
     }
 
@@ -793,14 +830,14 @@ internal static class MirrorViews
     public static string DescribeAndReset(int frames)
     {
         string text = direct + nested + blackened == 0 ? "no textures" : $"{(float)direct / frames:0.0} + {(float)nested / frames:0.0} nested views/frame, up to {deepest} deep, {(float)blackened / frames:0.0} black/frame, {100 * shares / Math.Max(1, direct + nested):0.0}% of the screen each";
-        text = $"{text}, {StencilMirror.DescribeAndReset(frames)}";
+        text = $"{(float)lookedAt / frames:0.0} in view, {(float)foundHidden / frames:0.0} of them hidden, {text}, {StencilMirror.DescribeAndReset(frames)}";
         ResetCounts();
         return text;
     }
 
     public static void ResetCounts()
     {
-        direct = nested = blackened = deepest = 0;
+        direct = nested = blackened = deepest = lookedAt = foundHidden = 0;
         shares = 0;
         StencilMirror.ResetCounts();
     }

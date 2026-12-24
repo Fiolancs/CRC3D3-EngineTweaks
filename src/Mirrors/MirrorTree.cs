@@ -33,7 +33,7 @@ internal sealed class MirrorNode
 internal static class MirrorTree
 {
     private const float Hold = 0.3f; // seconds
-    private const float KeepShare = 0.8f; // of the minimum size, for a mirror that is drawn already
+    public const float KeepShare = 0.8f; // of the minimum size, for a mirror that is drawn already
     private const int MaxKnown = 1024;
 
     private sealed class Known

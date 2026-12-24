@@ -11,7 +11,7 @@ namespace CRC3D_RenderOptimize.Common;
 internal static class Native
 {
     private const string FileName = "CRC3D_Mirrors.dll";
-    private const int Version = 17;
+    private const int Version = 18;
     private static IntPtr library;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

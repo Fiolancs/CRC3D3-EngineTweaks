@@ -107,6 +107,7 @@ internal sealed class ConfigWindow : MonoBehaviour
             GUILayout.Label($"Could not run and is off, see the BepInEx log. {settings.KillKey.Value} twice tries again.");
         if (open)
         {
+            Row("Mirrors in view", $"{MirrorViews.InView.All}, {MirrorViews.InView.Hidden} hidden");
             Row("GPU time", $"{StencilMirror.GpuMs:0.00} ms");
             if (Mods.Mirrors.Works && !StencilMirror.Active)
                 GUILayout.Label("They use textures, which is slower. See the BepInEx log");

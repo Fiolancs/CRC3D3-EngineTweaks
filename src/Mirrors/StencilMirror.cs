@@ -60,6 +60,9 @@ internal static unsafe class StencilMirror
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int TakeCountFunction(out long key, out int pixels);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ForgetFunction();
+
     private delegate void SetCameraFunction(ScriptableRenderer renderer, CommandBuffer commands, ref CameraData cameraData);
 
     private static readonly int occlusionCut = Shader.PropertyToID("_OcclusionCutEnable");
@@ -71,6 +74,9 @@ internal static unsafe class StencilMirror
     private static readonly int[] viewDependent = [occlusionCut, faceOverdraw, hairMask];
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
 
+    /// <summary>Mirrors in the main camera's view, to count how much of each can be seen. Those that are drawn are counted then.</summary>
+    public static readonly List<(Mirror_2DandOculus Mirror, Vector3[] Corners)> InView = [];
+
     private static bool installed, failed, created;
     private static MirrorPass pass;
     private static IntPtr renderEvent;
@@ -81,6 +87,7 @@ internal static unsafe class StencilMirror
     private static Native.GetIntFunction takeError;
     private static TakeTimeFunction takeTime;
     private static TakeCountFunction takeCount;
+    private static ForgetFunction forgetCounts;
     private static SetCameraFunction setCamera, setClipPlanes, setBillboards;
     private static AccessTools.StructFieldRef<CameraData, Matrix4x4> viewOf, projectionOf, jitterOf;
 
@@ -121,6 +128,7 @@ internal static unsafe class StencilMirror
             takeError = Native.Load<Native.GetIntFunction>("MirrorTakeError");
             takeTime = Native.Load<TakeTimeFunction>("MirrorTakeTime");
             takeCount = Native.Load<TakeCountFunction>("MirrorTakeCount");
+            forgetCounts = Native.Load<ForgetFunction>("MirrorForgetCounts");
             // What URP calls for a camera that draws into the target of another.
             setCamera = CameraFunction("SetPerCameraShaderVariables");
             setClipPlanes = CameraFunction("SetPerCameraClippingPlaneProperties");
@@ -167,7 +175,27 @@ internal static unsafe class StencilMirror
     public static void Uninstall()
     {
         installed = false;
+        InView.Clear();
         Choose(null);
+    }
+
+    /// <summary>What was visible of each mirror a few frames ago. Before the mirrors of this frame are chosen.</summary>
+    public static void TakeCounts()
+    {
+        if (!Active)
+            return;
+        while (takeCount(out long key, out int pixels) != 0)
+        {
+            MirrorTree.SetCount(key, pixels);
+            MirrorViews.SetCount(key, pixels);
+        }
+    }
+
+    /// <summary>The main camera is somewhere else, so the counts that are still on their way mean nothing.</summary>
+    public static void ForgetCounts()
+    {
+        if (Active)
+            forgetCounts();
     }
 
     /// <summary>
@@ -290,13 +318,16 @@ internal static unsafe class StencilMirror
         if (!installed || failed)
             return;
         CollectTime();
-        while (takeCount(out long key, out int pixels) != 0)
-            MirrorTree.SetCount(key, pixels);
         int error = takeError();
         if (error != 0)
             Fail(error < 0 ? $"the depth buffer has no stencil, format {-error}" : $"Direct3D call failed at mirror.cpp:{error}");
-        if (MirrorTree.Roots.Count == 0 || frame != Time.frameCount)
+        if ((MirrorTree.Roots.Count == 0 && InView.Count == 0) || frame != Time.frameCount || failed)
             return;
+        if (!Create())
+        {
+            Fail("could not create the Direct3D objects");
+            return;
+        }
         cpu.Start();
         MirrorViews.SwitchOff();
         MirrorViews.HideSurfaces(MirrorTree.Roots);
@@ -310,7 +341,7 @@ internal static unsafe class StencilMirror
     {
         public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
         {
-            if (MirrorTree.Roots.Count == 0 || failed)
+            if ((MirrorTree.Roots.Count == 0 && InView.Count == 0) || failed)
                 return;
             cpu.Start();
             try
@@ -332,6 +363,7 @@ internal static unsafe class StencilMirror
             cpu.Stop();
             // If the main camera renders again in this frame, its mirrors use textures.
             MirrorTree.Clear();
+            InView.Clear();
         }
     }
 
@@ -364,6 +396,10 @@ internal static unsafe class StencilMirror
                 commands.SetGlobalFloat(viewDependent[i], before[i]);
             DecalTextures.ShowDecals(commands, renderer);
         }
+        // Last, because the mirrors that were drawn can hide others.
+        foreach ((Mirror_2DandOculus mirror, Vector3[] corners) in InView)
+            if (mirror != null && !MirrorTree.Roots.Exists(root => root.Mirror == mirror))
+                DrawQuad(commands, main.cameraData, MirrorViews.InFrontOfReplacement(mirror, corners), Step.Count, 0, default, mirror.GetInstanceID());
         commands.IssuePluginEvent(renderEvent, EndTimeEvent);
         Return(commands, renderer, ref main.cameraData);
         Flush(context, commands);

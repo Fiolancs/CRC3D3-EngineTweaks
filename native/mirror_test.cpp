@@ -359,6 +359,19 @@ int main(int count_, char**)
     printf("timer: %d pairs, %.3f ms each\n", count, count ? total / count : 0.f); Expect(count > 0 && total >= 0 && total / count < 100, "timer");
     long long key; int pixels, counted = 0, off = 0;
     while (takeCount(&key, &pixels)) { counted++; const long least = expected[key], most = least + extra[key]; off += pixels < least - least / 1000 - 2 || pixels > most + most / 1000 + 2; }
+    // The same draw twice, once before the counts are forgotten and once after. Only the second may arrive.
+    auto forget = (void (*)())GetProcAddress(lib, "MirrorForgetCounts"); int before = 0, after = 0;
+    {
+        CD3D11_TEXTURE2D_DESC dt(DXGI_FORMAT_R32G8X24_TYPELESS, 64, 64, 1, 1, D3D11_BIND_DEPTH_STENCIL); ComPtr<ID3D11Texture2D> depth; dev->CreateTexture2D(&dt, nullptr, &depth);
+        CD3D11_DEPTH_STENCIL_VIEW_DESC dv(D3D11_DSV_DIMENSION_TEXTURE2D, DXGI_FORMAT_D32_FLOAT_S8X24_UINT); ComPtr<ID3D11DepthStencilView> view; dev->CreateDepthStencilView(depth.Get(), &dv, &view);
+        ctx->ClearDepthStencilView(view.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0, 0); ctx->OMSetRenderTargets(0, nullptr, view.Get());
+        const float all[4][4] = {{-1, -1, .5f, 1}, {1, -1, .5f, 1}, {1, 1, .5f, 1}, {-1, 1, .5f, 1}}, none[4]{};
+        auto countAll = [&](long long k) { event(draw(all[0], none, Count, 0, k, nullptr, nullptr, 1)); };
+        countAll(5001); forget(); countAll(5002); ctx->Flush(); const auto from = std::chrono::steady_clock::now();
+        while (!after && std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) { event(10000); event(10001); ctx->Flush(); while (takeCount(&key, &pixels)) { before += key == 5001; after += key == 5002 && pixels == 64 * 64; } }
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+    printf("forgotten counts: %d arrived, new ones: %d\n", before, after); Expect(!before && after == 1, "forget");
     printf("counts: %d mirrors, wrong %d\n", counted, off); Expect(counted == (int)expected.size() && !off, "counts");
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures); return failures != 0;
 }

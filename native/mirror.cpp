@@ -37,7 +37,7 @@ enum Step
 };
 
 struct Constants { float corners[4][4], color[4], rays[4][4], reflectivity; BOOL hasTint; float unused[2]; };
-struct Command { Constants values; int step, depth; INT64 key; ComPtr<ID3D11ShaderResourceView> tint; };
+struct Command { Constants values; int step, depth, generation; INT64 key; ComPtr<ID3D11ShaderResourceView> tint; };
 Command ring[RingSize]; // far more than two frames need
 int nextCommand;
 
@@ -53,6 +53,7 @@ struct Counter
 {
     ComPtr<ID3D11Query> query;
     INT64 key;
+    int generation;
     UINT samples;
     bool busy = false;
 };
@@ -60,6 +61,7 @@ Counter counters[1024]; // without a free one a mirror is not counted for a fram
 struct Count { INT64 key; int pixels; };
 std::mutex countsLock;
 std::vector<Count> counts;
+std::atomic<int> generation{0}; // counts of an earlier one mean nothing any more, see MirrorForgetCounts
 
 std::atomic<int> lastError{0}, timed{0}; // error: line of the failing call
 std::atomic<float> gpuMs{0};
@@ -272,6 +274,7 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     {
         counter->busy = true;
         counter->key = command.key;
+        counter->generation = command.generation;
         counter->samples = size.SampleDesc.Count;
         context->Begin(counter->query.Get());
     }
@@ -310,7 +313,7 @@ void CollectCounts(ID3D11DeviceContext* context)
             continue;
         counter.busy = false;
         std::lock_guard lock(countsLock);
-        if (counts.size() < 4096) // nobody takes them
+        if (counter.generation == generation && counts.size() < 4096) // nobody takes them
             counts.push_back({counter.key, int(passed / counter.samples)});
     }
 }
@@ -354,7 +357,7 @@ void __stdcall OnMirrorEvent(int id)
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 17; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 18; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.
@@ -401,6 +404,7 @@ EXPORT int MirrorDraw(const float* corners, const float* color, int step, int de
     command.step = step;
     command.depth = depth;
     command.key = key;
+    command.generation = generation;
     command.tint = tint;
     command.values.hasTint = tint != nullptr;
     command.values.reflectivity = rays ? reflectivity : 1;
@@ -426,6 +430,14 @@ EXPORT int MirrorTakeCount(INT64* key, int* pixels)
     *key = taken[next].key;
     *pixels = taken[next++].pixels;
     return 1;
+}
+
+// The camera is somewhere else now: what was drawn until now is not counted. After taking all counts.
+EXPORT void MirrorForgetCounts()
+{
+    std::lock_guard lock(countsLock);
+    generation++;
+    counts.clear();
 }
 
 // GPU time of everything between the two time events since the last call, and how many pairs that were.
