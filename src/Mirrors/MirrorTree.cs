@@ -22,7 +22,6 @@ internal sealed class MirrorNode
     public bool Drawn;
     public int Index; // in MirrorTree.Drawn
     public MirrorView View;
-    public Vector4[] Planes;
     public Camera Camera;
     public RenderingData Data;
 }
@@ -89,7 +88,6 @@ internal static class MirrorTree
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
             node.View = MirrorViews.Through(from, node.Mirror, node.Window, node.Outline, node.Corners);
-            node.Planes = MirrorMath.Planes(node.View);
             foreach (MirrorViews.Sighting sighting in MirrorViews.FindInside(node.Mirror, node.View))
             {
                 MirrorNode child = NodeOf(sighting, node);

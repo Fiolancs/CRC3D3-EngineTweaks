@@ -16,7 +16,7 @@ namespace CRC3D_RenderOptimize.Mirrors;
 /// Here a mirror's camera only gets the part of its view that falls into the mirror as projected on the screen.
 /// Mirrors seen in it are rendered first, the same way and limited to their part of that part. Beyond the depth
 /// limit, or below the minimum size on screen, a mirror looks switched off. Which mirrors are hidden behind something comes
-/// from our own depth tests, whoever does the culling.
+/// from our own depth tests.
 ///
 /// That is for textures. The main camera's mirrors need none, see StencilMirror. This class also decides which
 /// mirrors are on, and knows how to look through one.
@@ -99,7 +99,6 @@ internal static class MirrorViews
     private static Mirror_2DandOculus current;
     private static Camera currentCamera;
     private static MirrorView currentView;
-    private static Vector4[] currentPlanes;
     private static List<Child> currentChildren;
     private static int screenPixels;
 
@@ -118,7 +117,6 @@ internal static class MirrorViews
     public static void Install(Feature owner)
     {
         self = owner;
-        DepthTests.Require();
         Type type = typeof(Mirror_2DandOculus);
         FieldInfo Field(string name) => AccessTools.Field(type, name) ?? throw new MissingFieldException(type.Name, name);
         enabledMirrors = Field("s_EnabledMirrors");
@@ -152,7 +150,7 @@ internal static class MirrorViews
         DepthTests.Add(tester);
         Cameras.BeforeFrame = Choose;
         Cameras.Limit = Limit;
-        Cameras.Ready = BeforeMain;
+        Cameras.BeforeMain = BeforeMain;
         RenderPipelineManager.endCameraRendering += AfterCamera;
     }
 
@@ -160,7 +158,7 @@ internal static class MirrorViews
     {
         Cameras.BeforeFrame = null;
         Cameras.Limit = null;
-        Cameras.Ready = null;
+        Cameras.BeforeMain = null;
         RenderPipelineManager.endCameraRendering -= AfterCamera;
         SwitchOn();
         DepthTests.Remove(tester);
@@ -219,7 +217,7 @@ internal static class MirrorViews
             foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
                 if (mirror != null && !(bool)configOff.GetValue(mirror))
                     showMirror(mirror, chosen.Contains(mirror));
-            // The game's culling, if it runs, looks into the mirrors from there.
+            // The game's culling looks into the mirrors from there.
             foreach (Mirror_2DandOculus mirror in chosen)
                 occlusionSource.SetValue(mirror, camera);
             StencilMirror.Choose(chosen);
@@ -417,13 +415,12 @@ internal static class MirrorViews
         currentCamera = camera;
         currentView = view;
         currentChildren = children;
-        currentPlanes = MirrorMath.Planes(view);
     }
 
-    // Right before Unity culls for a camera.
-    private static void BeforeMain(ref CameraData cameraData, Vector4[] planes)
+    // Right before Unity culls for the main camera.
+    private static void BeforeMain(ref CameraData cameraData)
     {
-        if (planes != null || !self.Works)
+        if (!self.Works)
             return;
         try
         {
@@ -435,12 +432,12 @@ internal static class MirrorViews
         }
     }
 
-    private static bool Limit(ref CameraData cameraData, out Vector4[] planes)
+    // And for any other.
+    private static void Limit(ref CameraData cameraData)
     {
         Camera camera = cameraData.camera;
-        planes = currentPlanes;
         if (current == null || camera != currentCamera)
-            return false;
+            return;
         try
         {
             // Not the projection matrix: its near plane is tilted onto the mirror, which ruins the far plane.
@@ -457,7 +454,6 @@ internal static class MirrorViews
         {
             self.Fail(exception.ToString());
         }
-        return true;
     }
 
     // ---- Mirrors in mirrors ----
@@ -833,13 +829,12 @@ internal static class MirrorViews
         if (test != null)
             foreach (long key in request.Keys)
             {
-                uint result = results[start++];
-                uint state = result & 3;
+                uint state = results[start++] & 3;
                 // Off screen says nothing about what is in front of it.
                 if (request.Nested)
                     SetTested(key, state != DepthTests.Occluded);
                 else if (state is DepthTests.OnScreen or DepthTests.Occluded)
-                    SetTested(key, state == DepthTests.OnScreen || (result & DepthTests.Tiny) != 0);
+                    SetTested(key, state == DepthTests.OnScreen);
             }
         request.Keys.Clear();
         spareRequests.Push(request);

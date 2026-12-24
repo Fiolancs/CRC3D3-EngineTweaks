@@ -29,8 +29,8 @@ internal static class DecalTextures
     private static ScriptableRendererFeature feature;
     private static Texture2D albedoAndMask, normal;
 
-    /// <summary>The renderer's decal feature, active or not, or null.</summary>
-    public static ScriptableRendererFeature FeatureOf(ScriptableRenderer renderer)
+    // Active or not, or null.
+    private static ScriptableRendererFeature FeatureOf(ScriptableRenderer renderer)
     {
         // A feature that Unity destroyed compares equal to null without being null: look again then.
         bool destroyed = feature is not null && feature == null;
@@ -45,16 +45,6 @@ internal static class DecalTextures
             if (candidate != null && candidate.GetType().Name == "DecalRendererFeature")
                 feature = candidate;
         return feature;
-    }
-
-    /// <summary>No decals for everything from now on, until URP renders some.</summary>
-    public static void BindEmpty()
-    {
-        if (albedoAndMask == null)
-            return;
-        Shader.SetGlobalTexture(DBuffer0, albedoAndMask);
-        Shader.SetGlobalTexture(DBuffer1, normal);
-        Shader.SetGlobalTexture(DBuffer2, albedoAndMask);
     }
 
     /// <summary>For another view inside the main camera's: its decals are placed for its own.</summary>
@@ -81,7 +71,7 @@ internal static class DecalTextures
                 commands.SetGlobalTexture(texture.name, texture.nameID);
     }
 
-    // While it is off there is nothing to hide: the empty textures are bound for the whole frame.
+    // While the feature is off no decals are drawn, so there is nothing to hide.
     private static bool HasDecals(ScriptableRenderer renderer)
     {
         ScriptableRendererFeature decals = FeatureOf(renderer);
@@ -90,11 +80,10 @@ internal static class DecalTextures
 
     // The shaders fetch these by pixel position, and a fetch outside the texture returns 0, which means
     // "fully covered by a black decal". So they must be at least as large as the largest camera target.
-    /// <summary>Returns whether there are new textures, which have to be bound then.</summary>
-    public static bool Ensure(int width, int height)
+    private static void Ensure(int width, int height)
     {
         if (albedoAndMask != null && normal != null && albedoAndMask.width >= width && albedoAndMask.height >= height)
-            return false;
+            return;
 
         if (albedoAndMask != null)
         {
@@ -106,7 +95,6 @@ internal static class DecalTextures
         albedoAndMask = CreateSolid("NoDecal_AlbedoMask", width, height, ClearAlbedoAndMask);
         normal = CreateSolid("NoDecal_Normal", width, height, ClearNormal);
         Feature.Log.LogInfo($"Created {width}x{height} no-decal textures");
-        return true;
     }
 
     private static Texture2D CreateSolid(string name, int width, int height, Color32 color)

@@ -1,12 +1,11 @@
 using System;
 using System.Collections.Generic;
-using CRC3D_RenderOptimize.Common;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize.Mirrors;
 
 /// <summary>
-/// The game's culling, if it is the one that runs, only knows its own views. It hides rooms that are only seen in a
+/// The game's culling only knows its own views. It hides rooms that are only seen in a
 /// mirror inside a mirror, unless those views are registered with it like the game registers its mirrors.
 /// </summary>
 internal static class NestedViews
@@ -53,9 +52,6 @@ internal static class NestedViews
     /// <summary>For each view that is rendered, with its camera set up.</summary>
     public static void Seen(long key, Camera camera)
     {
-        // Whoever hides objects here also brings them back for every view.
-        if (HiddenRenderers.Revealing != null)
-            return;
         View view = views.Find(view => view.Key == key);
         if (view == null)
         {
@@ -71,7 +67,7 @@ internal static class NestedViews
     public static void Update()
     {
         OcclusionCullingMgr current = OcclusionCullingMgr.Instance;
-        if (HiddenRenderers.Revealing != null || !ReferenceEquals(current, manager))
+        if (!ReferenceEquals(current, manager))
             Clear();
         manager = current;
         if (current == null)

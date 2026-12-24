@@ -137,35 +137,6 @@ int main()
     if (messages) for (UINT64 i = 0; i < std::min<UINT64>(messages->GetNumStoredMessages(), 10); i++)
     {   SIZE_T len = 0; messages->GetMessage(i, nullptr, &len); std::vector<char> buf(len); auto m = (D3D11_MESSAGE*)buf.data(); messages->GetMessage(i, m, &len);
         if (m->Severity <= D3D11_MESSAGE_SEVERITY_WARNING) { printf("D3D: %s\n", m->pDescription); failures++; } }
-    {   // CullFindInside: random points of boxes and shadow volumes that are inside the planes must be found.
-        auto find = Get<int (*)(const Box*, const uint8_t*, int, const float*, int, const Lights*, int*)>(lib, "CullFindInside");
-        std::vector<Box> boxes(30000); std::vector<uint8_t> modes(boxes.size()); std::vector<int> found(boxes.size());
-        const float light[3] = { .5f, -.7f, .51f }; Lights sun{}; for (int k = 0; k < 3; k++) sun.directions[0][k] = light[k]; sun.directionCount = 1; sun.drop = 10; int missing = 0, points = 0, total = 0; double ms = 0;
-        for (int round = 0; round < 20; round++)
-        {
-            float planes[12][4];
-            for (auto& p : planes) { float l = 0; for (int k = 0; k < 3; k++) { p[k] = rnd(-1, 1); l += p[k] * p[k]; } l = std::sqrt(l) + 1e-6f; for (int k = 0; k < 3; k++) p[k] /= l; p[3] = rnd(5, 25); }
-            for (size_t i = 0; i < boxes.size(); i++) { modes[i] = uint8_t(i % 3); for (int k = 0; k < 3; k++) { boxes[i].c[k] = rnd(-60, 60); boxes[i].e[k] = rnd(.05f, 3); } }
-            LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
-            const int n = find(boxes.data(), modes.data(), (int)boxes.size(), planes[0], 12, &sun, found.data());
-            QueryPerformanceCounter(&b); ms += 1000.0 * (b.QuadPart - a.QuadPart) / f.QuadPart; total += n;
-            std::vector<bool> has(boxes.size()); for (int i = 0; i < n; i++) has[found[i]] = true;
-            for (size_t i = 0; i < boxes.size(); i++)
-            {
-                if (!modes[i]) { missing += has[i]; continue; }
-                const float len = std::min((2 * boxes[i].e[1] + 10) / .7f, 300.f);
-                for (int q = 0; q < 20; q++)
-                {
-                    const float s = modes[i] == 2 ? rnd(0, len) : 0; float x[3]; bool in = true;
-                    for (int k = 0; k < 3; k++) x[k] = boxes[i].c[k] + rnd(-1, 1) * boxes[i].e[k] + s * light[k];
-                    for (auto& p : planes) in &= p[0] * x[0] + p[1] * x[1] + p[2] * x[2] + p[3] > 1e-3f;
-                    points += in; missing += in && !has[i];
-                }
-            }
-        }
-        printf("inside planes: 30000 boxes, %d found on average, %d points inside, missed %d | CPU %.3f ms\n", total / 20, points, missing, ms / 20);
-        Expect(!missing && points > 1000, "find inside");
-    }
     {   // Several lights have to give the most visible answer of each light alone, a lamp keeps what it reaches, and tiny is marked.
         const int W = 640, H = 360; std::vector<float> depth(W * H); for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) depth[y * W + x] = x < W / 2 ? .02f : 0;
         CD3D11_TEXTURE2D_DESC td(DXGI_FORMAT_R32_FLOAT, W, H, 1, 1, D3D11_BIND_SHADER_RESOURCE); D3D11_SUBRESOURCE_DATA data{depth.data(), W * 4, 0};
@@ -189,9 +160,6 @@ int main()
             if (rt[i] & 16) { tiny++; bad += (rt[i] & 3) != 2 || (ra[i] & 3) != 1; } else bad += (rt[i] & 3) != (ra[i] & 3);
         }
         printf("lights: %d of 20000 differ between two suns, %d reached by a lamp, %d tiny, wrong %d\n", differ, lit, tiny, bad); Expect(!bad && differ > 100 && lit > 100 && tiny > 100, "lights");
-        auto find = Get<int (*)(const Box*, const uint8_t*, int, const float*, int, const Lights*, int*)>(lib, "CullFindInside");
-        const Box one{{0, 0, 0}, {1, 1, 1}}; const uint8_t mode = 2; const float plane[4] = {1, 0, 0, -6}; int found; Lights lamp{}; lamp.sphereCount = 1; lamp.spheres[0][0] = 4; lamp.spheres[0][3] = 5;
-        Expect(find(&one, &mode, 1, plane, 1, &lamp, &found) == 1, "lamp shadow reaches view"); lamp.spheres[0][3] = 1; Expect(find(&one, &mode, 1, plane, 1, &lamp, &found) == 0, "lamp too far");
     }
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
     return failures != 0;

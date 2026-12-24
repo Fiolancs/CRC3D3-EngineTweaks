@@ -9,7 +9,7 @@ namespace CRC3D_RenderOptimize.Common;
 internal static class Native
 {
     private const string FileName = "CRC3D_Culling.dll";
-    private const int Version = 15;
+    private const int Version = 16;
     private static IntPtr library;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

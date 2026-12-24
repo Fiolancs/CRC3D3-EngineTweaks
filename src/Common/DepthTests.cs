@@ -37,72 +37,22 @@ internal static unsafe class DepthTests
     private const int PollEvent = 1000; // any ID that is not a slot
     private const int MaxExtra = 36; // of the 48 slots in culling.cpp, so that the main camera always gets one
     private const float JumpDistance = 2f, JumpAngle = 25f;
-    // Event IDs of views, the same as in culling.cpp.
-    private const int MaxViews = 256, FirstViewEvent = 100000, EventsPerSlot = MaxViews + 1;
-    public const int MaxDirections = 4, MaxSpheres = 16; // same as in culling.cpp
 
-    // Bits 0-1 of a result: the object itself. Bits 2-3: what its shadow can fall on.
-    public const int OnScreen = 1, Occluded = 2, NearScreen = 3; // 0: far off screen
-    public const int Tiny = 16; // only hidden because of its size
-    public const int PartOnScreen = 64; // in a view, for a box with parts
+    // Bits 0-1 of a result. The others are about shadows and small objects, which nobody asks for.
+    public const int OnScreen = 1, Occluded = 2; // 0: far off screen, 3: just beside it
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Box
     {
-        public Vector3 Center, Extents; // a negative size makes it a sphere
-    }
-
-    /// <summary>All lights whose shadows matter. The same layout as in culling.cpp.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    public struct Lights
-    {
-        public fixed float Directions[4 * MaxDirections];
-        public fixed float Spheres[4 * MaxSpheres]; // center, range
-        public int DirectionCount, SphereCount;
-        public float Drop;
-    }
-
-    /// <summary>The same layout as in culling.cpp.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct View
-    {
-        public Matrix4x4 ViewProjection;
-        public int FirstX, FirstY, LastX, LastY;
-        public int FirstBox, BoxCount, Mark;
-        public float MinPixels, Guard;
-    }
-
-    /// <summary>What is in a box, see MeshParts. The same layout as in culling.cpp.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    public struct Content
-    {
-        public int Instance, FirstPart, PartCount, Kind;
-    }
-
-    /// <summary>From the mesh to the world. The same layout as in culling.cpp.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    public struct Instance
-    {
-        public Vector4 X, Y, Z;
+        public Vector3 Center, Extents;
     }
 
     public sealed class BoxList
     {
-        private readonly Box[] own = new Box[Capacity];
-        public Box[] Items { get; private set; }
+        public readonly Box[] Items = new Box[Capacity];
         public int Count { get; private set; }
-        public Lights Lights; // for boxes that cast shadows
-        public float MinPixels, Guard;
-        internal readonly View[] Views = new View[MaxViews];
-        internal int ViewCount;
 
-        public void Clear()
-        {
-            Items = own;
-            Count = ViewCount = 0;
-            Lights = default;
-            MinPixels = 0;
-        }
+        public void Clear() => Count = 0;
 
         public bool Add(Vector3 center, Vector3 extents)
         {
@@ -111,54 +61,19 @@ internal static unsafe class DepthTests
             Items[Count++] = new Box { Center = center, Extents = extents };
             return true;
         }
-
-        /// <summary>For SubmitViews: some of the boxes belong to a view. Those that are too many are not tested.</summary>
-        public void AddView(in InnerView view, int firstBox, int boxCount)
-        {
-            if (ViewCount < MaxViews)
-                Views[ViewCount++] = new View
-                {
-                    ViewProjection = view.ViewProjection,
-                    FirstX = (int)view.Area.x,
-                    FirstY = (int)view.Area.y,
-                    LastX = (int)view.Area.z,
-                    LastY = (int)view.Area.w,
-                    FirstBox = firstBox,
-                    BoxCount = boxCount,
-                    Mark = view.Mark,
-                    MinPixels = MinPixels,
-                    Guard = Guard,
-                };
-        }
-
-        /// <summary>For many boxes. The array has to have the full capacity: the others put theirs behind them, to save a copy.</summary>
-        public void Add(Box[] boxes, int count)
-        {
-            if (Count == 0 && boxes.Length >= Items.Length)
-                Items = boxes;
-            else
-                Array.Copy(boxes, 0, Items, Count, count);
-            Count += count;
-        }
     }
 
     public sealed class Test
     {
         public int Id, Frame;
-        public Vector3 Position;
-        public Quaternion Rotation;
-        public float GpuMs;
         internal bool IsExtra;
         internal readonly List<(DepthTestUser User, object Request, int Start)> Parts = [];
     }
 
     // Pointers, because Mono copies whole arrays element by element: 2.6 ms for the boxes.
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int SubmitFunction(Box* boxes, int count, ref Matrix4x4 viewProjection, Lights* lights,
+    private delegate int SubmitFunction(Box* boxes, int count, ref Matrix4x4 viewProjection, IntPtr lights,
         float minPixels, IntPtr depth, int id);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int SubmitViewsFunction(Box* boxes, Content* contents, int count, Instance* instances, int instanceCount, View* views, int viewCount, int id);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int FetchFunction(uint* results, int capacity, out int id, out float gpuMs);
@@ -173,24 +88,19 @@ internal static unsafe class DepthTests
     private static IntPtr renderEvent;
     private static SubmitFunction submit;
     private static FetchFunction fetch;
-    private static SubmitViewsFunction submitViews;
-    private static int viewSlot = -1, viewCount;
-    private static Native.GetIntFunction takeError, takeViewError;
+    private static Native.GetIntFunction takeError;
     private static uint[] results;
     private static BoxList mainBoxes, extraBoxes;
     private static int mainFrame = -1, validFrom, lastId, extras;
+    private static Vector3 lastPosition;
+    private static Quaternion lastRotation;
     private static float lastFieldOfView, gpuMs;
     private static int framesLate, received, jumps;
     private static double cpuMs;
 
-    /// <summary>The tests of views do not work. All others may.</summary>
-    public static Action<string> ViewsFailed;
     public static int Capacity { get; private set; }
     /// <summary>Why there are no tests, or null.</summary>
     public static string Problem { get; private set; } = "not started";
-    /// <summary>The main camera in this frame.</summary>
-    public static Vector3 Position { get; private set; }
-    public static Quaternion Rotation { get; private set; }
 
     public static void Install()
     {
@@ -199,8 +109,6 @@ internal static unsafe class DepthTests
         depthTexture = AccessTools.Field(typeof(UniversalRenderer), "m_DepthTexture") ?? throw new MissingFieldException("m_DepthTexture");
         renderEvent = Native.Load<Native.GetPointerFunction>("CullGetRenderEvent")();
         submit = Native.Load<SubmitFunction>("CullSubmit");
-        submitViews = Native.Load<SubmitViewsFunction>("CullSubmitViews");
-        takeViewError = Native.Load<Native.GetIntFunction>("CullTakeViewError");
         fetch = Native.Load<FetchFunction>("CullFetch");
         takeError = Native.Load<Native.GetIntFunction>("CullTakeError");
         Capacity = Native.Load<Native.GetIntFunction>("CullGetCapacity")();
@@ -211,13 +119,6 @@ internal static unsafe class DepthTests
         pass ??= new TestPass { renderPassEvent = RenderPassEvent.BeforeRenderingTransparents };
         validFrom = Time.frameCount;
         Problem = null;
-    }
-
-    /// <summary>What needs the tests can ask here, and leave the game alone if they cannot run.</summary>
-    public static void Require()
-    {
-        if (Problem != null)
-            throw new InvalidOperationException($"the depth tests do not run: {Problem}");
     }
 
     public static void Fail(string reason)
@@ -249,9 +150,6 @@ internal static unsafe class DepthTests
                 Fail(error < 0 ? $"cannot read depth format {-error}" : $"Direct3D call failed at culling.cpp:{error}");
                 return;
             }
-            error = takeViewError();
-            if (error != 0)
-                ViewsFailed?.Invoke(error < 0 ? $"cannot read depth and stencil of format {-error}" : $"Direct3D call failed at culling.cpp:{error}");
             CheckJump(cameraData.camera);
             while (Fetch(out int id, out float time))
             {
@@ -260,7 +158,6 @@ internal static unsafe class DepthTests
                 if (inFlight.Count == 0 || inFlight.Peek().Id != id)
                     continue;
                 Test test = TakeOldest();
-                test.GpuMs = time;
                 if (!test.IsExtra)
                 {
                     gpuMs = time;
@@ -280,10 +177,10 @@ internal static unsafe class DepthTests
     private static void CheckJump(Camera camera)
     {
         camera.transform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
-        bool jumped = (position - Position).sqrMagnitude > JumpDistance * JumpDistance || Quaternion.Angle(rotation, Rotation) > JumpAngle
+        bool jumped = (position - lastPosition).sqrMagnitude > JumpDistance * JumpDistance || Quaternion.Angle(rotation, lastRotation) > JumpAngle
             || Mathf.Abs(camera.fieldOfView - lastFieldOfView) > 10f;
-        Position = position;
-        Rotation = rotation;
+        lastPosition = position;
+        lastRotation = rotation;
         lastFieldOfView = camera.fieldOfView;
         if (!jumped)
             return;
@@ -371,7 +268,7 @@ internal static unsafe class DepthTests
         Send(context, ref renderingData.cameraData, texture, test, mainBoxes);
     }
 
-    /// <summary>A test against the depth buffer of another view, in a pass of that view. Without shadows.</summary>
+    /// <summary>A test against the depth buffer of another view, in a pass of that view.</summary>
     public static void TestOther(ScriptableRenderContext context, ref CameraData cameraData, DepthTestUser user, object request, List<Bounds> boxes)
     {
         RenderTexture texture = DepthOf(ref cameraData);
@@ -388,54 +285,11 @@ internal static unsafe class DepthTests
         Send(context, ref cameraData, texture, test, extraBoxes);
     }
 
-    /// <summary>
-    /// A test of several views inside the main camera's image, each against the depth where its mark is. It runs
-    /// piece by piece while the image is drawn: TestView for each, then FinishViews. contents has one for each box.
-    /// </summary>
-    public static void SubmitViews(BoxList boxes, Content[] contents, Instance[] instances, int instanceCount, DepthTestUser user, object request)
-    {
-        Test test = NewTest(isExtra: true);
-        test.Parts.Add((user, request, 0));
-        viewSlot = -1;
-        viewCount = boxes.ViewCount;
-        if (Problem == null && boxes.Count > 0 && viewCount > 0 && extras < MaxExtra)
-        {
-            test.Id = ++lastId;
-            fixed (Box* first = boxes.Items)
-            fixed (Content* content = contents)
-            fixed (Instance* instance = instances)
-            fixed (View* views = boxes.Views)
-                viewSlot = submitViews(first, content, boxes.Count, instance, instanceCount, views, viewCount, test.Id);
-        }
-        if (viewSlot < 0)
-        {
-            Deliver(test, valid: false);
-            return;
-        }
-        inFlight.Enqueue(test);
-        extras++;
-    }
-
-    public static void TestView(CommandBuffer commands, int view)
-    {
-        if (viewSlot >= 0 && view < viewCount)
-            commands.IssuePluginEvent(renderEvent, FirstViewEvent + viewSlot * EventsPerSlot + view);
-    }
-
-    public static void FinishViews(CommandBuffer commands)
-    {
-        if (viewSlot >= 0)
-            commands.IssuePluginEvent(renderEvent, FirstViewEvent + viewSlot * EventsPerSlot + MaxViews);
-        viewSlot = -1;
-    }
-
     private static Test NewTest(bool isExtra)
     {
         Test test = spare.Count > 0 ? spare.Pop() : new Test();
         test.IsExtra = isExtra;
         test.Frame = Time.frameCount;
-        test.Position = Position;
-        test.Rotation = Rotation;
         return test;
     }
 
@@ -453,8 +307,7 @@ internal static unsafe class DepthTests
             Matrix4x4 viewProjection = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true) * cameraData.GetViewMatrix();
             test.Id = ++lastId;
             fixed (Box* first = boxes.Items)
-            fixed (Lights* lights = &boxes.Lights)
-                slot = submit(first, boxes.Count, ref viewProjection, lights, boxes.MinPixels, pointer, test.Id);
+                slot = submit(first, boxes.Count, ref viewProjection, IntPtr.Zero, 0, pointer, test.Id);
             cpuMs += watch.Elapsed.TotalMilliseconds;
         }
         if (slot >= 0)

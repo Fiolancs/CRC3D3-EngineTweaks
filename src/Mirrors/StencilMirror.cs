@@ -89,7 +89,6 @@ internal static unsafe class StencilMirror
     private static HashSet<Mirror_2DandOculus> chosen;
     private static int frame;
     private static bool planned;
-    private static ViewCuller culler; // for this frame, if there is one
 
     // One target for each mirror of a frame that has a tint. Used again in the next frame, for whichever mirror.
     private static readonly List<(RenderTexture Texture, IntPtr View)> tintTargets = [];
@@ -298,10 +297,7 @@ internal static unsafe class StencilMirror
             Fail(error < 0 ? $"the depth buffer has no stencil, format {-error}" : $"Direct3D call failed at mirror.cpp:{error}");
         if (MirrorTree.Roots.Count == 0 || frame != Time.frameCount)
             return;
-        // The shadow maps are the main camera's, so what casts shadows into a reflection has to be on for them.
         cpu.Start();
-        foreach (MirrorNode node in MirrorTree.Drawn)
-            HiddenRenderers.Reveal(~0, node.Planes, onlyShadows: true);
         MirrorViews.SwitchOff();
         MirrorViews.HideSurfaces(MirrorTree.Roots);
         cpu.Stop();
@@ -350,11 +346,8 @@ internal static unsafe class StencilMirror
         else
         {
             MirrorLights.Begin(main.lightData);
-            culler = ViewCuller.Current is { Enabled: true } current ? current : null;
-            culler?.Begin();
             foreach (MirrorNode node in MirrorTree.Drawn)
                 Cull(context, node, main);
-            culler?.End();
             MirrorViews.ShowSurfaces();
             MirrorLights.Upload(commands, renderer);
 
@@ -367,7 +360,6 @@ internal static unsafe class StencilMirror
             RenderTextureDescriptor size = main.cameraData.cameraTargetDescriptor;
             DecalTextures.HideDecals(commands, renderer, size.width, size.height);
             DrawMirrors(context, commands, MirrorTree.Roots, ref main, 0);
-            culler?.Finish(commands);
             for (int i = 0; i < before.Length; i++)
                 commands.SetGlobalFloat(viewDependent[i], before[i]);
             DecalTextures.ShowDecals(commands, renderer);
@@ -378,8 +370,7 @@ internal static unsafe class StencilMirror
         CommandBufferPool.Release(commands);
     }
 
-    // The main camera has been culled already. What is switched on now is only for the mirrors, and stays on until
-    // everything has been submitted.
+    // The main camera has been culled already.
     private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData main)
     {
         Camera screen = main.cameraData.camera;
@@ -399,18 +390,6 @@ internal static unsafe class StencilMirror
         // The game registers the mirrors in the main camera's view itself.
         if (node.Depth > 1)
             NestedViews.Seen(node.Key, camera);
-        if (culler == null)
-            HiddenRenderers.Reveal(camera.cullingMask, node.Planes);
-        else
-            culler.Prepare(new InnerView
-            {
-                Key = node.Key,
-                Mask = camera.cullingMask,
-                Planes = node.Planes,
-                ViewProjection = cameraData.GetGPUProjectionMatrix() * cameraData.GetViewMatrix(),
-                Area = PixelsOf(CanLimit(cameraData) ? node.View.Window : MirrorView.FullWindow, cameraData, SkyMargin),
-                Mark = MarkOf(node),
-            });
         MirrorViews.HideSurfaces(node.Children, node.Mirror);
         if (!camera.TryGetCullingParameters(out ScriptableCullingParameters parameters))
             throw new InvalidOperationException("no culling parameters for a mirror's camera");
@@ -490,8 +469,6 @@ internal static unsafe class StencilMirror
                 commands.DisableScissorRect();
         }
         DrawMirrors(context, commands, node.Children, ref data, node.Depth);
-        // With the surfaces of those mirrors, and with everything in the view that can hide something.
-        culler?.Test(commands, node.Index);
 
         SetView(commands, renderer, node);
         commands.SetGlobalVector(passData, default);

@@ -1,11 +1,10 @@
 using System.IO;
 using BepInEx;
-using CRC3D_RenderOptimize.Common;
 using UnityEngine.Rendering;
 
 namespace CRC3D_RenderOptimize;
 
-[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.39")]
+[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.40")]
 public class Plugin : BaseUnityPlugin
 {
     // Nothing here may depend on this component staying alive: unless BepInEx's HideManagerGameObject
@@ -16,8 +15,6 @@ public class Plugin : BaseUnityPlugin
         settings.Apply();
         Config.SettingChanged += (_, _) => settings.Apply();
 
-        if (settings.FixDirect3D12.Value)
-            ColorTables.Install(Info.Metadata.GUID, Logger);
         Hotkey.Configure(settings, Logger);
         Mods.Configure(settings, Info.Metadata.GUID, Path.GetDirectoryName(Info.Location), Logger);
         Mods.Update();
