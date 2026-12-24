@@ -15,7 +15,7 @@ namespace CRC3D_RenderOptimize.Culling;
 
 internal struct CullingStats
 {
-    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, Npcs, NpcsHidden, NpcsForShadow, MirrorPlanes, MirrorPlanesHidden;
+    public int Objects, Moving, InView, InViewDraws, Hidden, HiddenDraws, ShadowsOff, SmallShadowsOff, Npcs, NpcsHidden, NpcsForShadow, MirrorPlanes, MirrorPlanesHidden;
 }
 
 /// <summary>
@@ -42,6 +42,7 @@ internal static unsafe partial class GpuCulling
     private const float StillDistance = 0.01f, StillTurn = 0.1f; // a camera that moved less since the test stands still
     private const int MinFlickers = 3, MaxFlickerLines = 8;
 
+    private const float UpstairsHeight = 2.5f; // metres above the camera, as in the game's FloorShadowCamera
     private const byte Visible = 0, ShadowOnly = 1, Off = 2;
     private const byte Casts = 1, Alive = 2;
     private const int OnScreen = DepthTests.OnScreen, Occluded = DepthTests.Occluded, NearScreen = DepthTests.NearScreen;
@@ -54,6 +55,7 @@ internal static unsafe partial class GpuCulling
         public Vector3 Center, Extents;
         public int Index, Layer, Draws, Scan, HiddenIndex = -1, StillFor = StillAfter;
         public byte State;
+        public bool NoShadow; // too small and too far for one, see SmallShadows.cs
         public ParticleSystem Particles;
         public bool Gated, Moving, Shown;
         public bool IsMirror; // never hidden: a single quad, and it would come back too late
@@ -65,6 +67,7 @@ internal static unsafe partial class GpuCulling
         public DepthTests.Content Content;
         public int ContentFrame = -1;
         public bool Mover; // a door, an elevator or something animated: read every frame even while it stands still
+        public bool CastsShadow => ShadowMode != ShadowCastingMode.Off && !NoShadow;
     }
 
     /// <summary>All objects of the loaded world. Results refer to it by index, so it is replaced as a whole.</summary>
@@ -189,6 +192,7 @@ internal static unsafe partial class GpuCulling
     {
         HideAgain();
         ShowAll();
+        RestoreSmallShadows();
         viewStates.Clear();
         shadowLights.Clear();
         validFrom = Time.frameCount + 1;
@@ -245,7 +249,7 @@ internal static unsafe partial class GpuCulling
             Candidate candidate = world.Items[inside[i]];
             if (!onlyShadows)
                 Reveal(candidate, mask, Visible);
-            else if (candidate.ShadowMode != ShadowCastingMode.Off)
+            else if (candidate.CastsShadow)
                 Reveal(candidate, mask, ShadowOnly);
         }
     }
@@ -293,6 +297,7 @@ internal static unsafe partial class GpuCulling
             return;
         GameCulling.Replace(manager);
         RefreshBounds();
+        UpdateSmallShadows();
         if (hidden.Count > 0 && Time.frameCount - resultFrame > MaxResultAge)
         {
             // Without results nothing would ever come back into view.
@@ -316,7 +321,7 @@ internal static unsafe partial class GpuCulling
             if (candidate.State != Off)
                 continue;
             int self = world.Results[index] & 3, shadow = world.Results[index] >> 2 & 3;
-            if (self == Occluded && shadow == Occluded)
+            if (self == Occluded && (shadow == Occluded || candidate.NoShadow))
                 continue; // It was on screen, behind something.
             turned++;
             SetState(candidate, self == Occluded ? ShadowOnly : Visible);
@@ -333,6 +338,7 @@ internal static unsafe partial class GpuCulling
         resultRotation = DepthTests.Rotation;
         HideAgain();
         ShowAll();
+        checkAllShadows = true;
     }
 
     // ---- Finding the background objects ----
@@ -395,7 +401,11 @@ internal static unsafe partial class GpuCulling
             if (candidate.Draws > 0 && !candidate.IsMirror && list.Count < DepthTests.Capacity - 2048)
                 list.Add(candidate);
             else
-                SetState(candidate, Visible); // Nobody would show it again.
+            {
+                // Nobody would show it again.
+                SetState(candidate, Visible);
+                SetNoShadow(candidate, false);
+            }
         }
         found.Clear();
         movers.Clear();
@@ -403,6 +413,7 @@ internal static unsafe partial class GpuCulling
         foreach (KeyValuePair<Renderer, Candidate> pair in gone)
         {
             SetState(pair.Value, Visible);
+            SetNoShadow(pair.Value, false);
             moving.Remove(pair.Value);
             known.Remove(pair.Key);
         }
@@ -515,10 +526,11 @@ internal static unsafe partial class GpuCulling
             && (candidate.Particles is null || candidate.Particles.particleCount > 0);
         if (candidate.State == Visible)
         {
-            candidate.ShadowMode = renderer.shadowCastingMode;
+            if (!candidate.NoShadow)
+                candidate.ShadowMode = renderer.shadowCastingMode;
             candidate.Gated = renderer.forceRenderingOff;
         }
-        world.Flags[index] = (byte)((active ? Alive : 0) | (candidate.ShadowMode != ShadowCastingMode.Off ? Casts : 0));
+        world.Flags[index] = (byte)((active ? Alive : 0) | (candidate.CastsShadow ? Casts : 0));
         // An inactive object is never hidden, so that it is there at once when the game switches it on.
         if (!active)
         {
@@ -571,6 +583,7 @@ internal static unsafe partial class GpuCulling
         watch.Restart();
         CollectLights(ref renderingData);
         UpdateLights();
+        ReadCascades(ref renderingData.cameraData);
         Request request = spare.Count > 0 ? spare.Pop() : new Request();
         request.World = world;
         boxes.Lights = lights;
@@ -739,7 +752,9 @@ internal static unsafe partial class GpuCulling
             {
                 npcCount++;
                 // The game can only hide a character together with its shadow, so this does not depend on CullShadows.
-                if (hide && (shadow is OnScreen or NearScreen || IsInOtherView(bounds.center, bounds.extents.x)))
+                // Floors do not stop the indoor light: without the second rule, those upstairs throw shadows on our walls.
+                bool upstairs = bounds.center.y - resultPosition.y > UpstairsHeight;
+                if (hide && ((!upstairs && shadow is OnScreen or NearScreen) || IsInOtherView(bounds.center, bounds.extents.x, withShadow: !upstairs)))
                 {
                     hide = false;
                     npcsForShadow++;
@@ -754,10 +769,12 @@ internal static unsafe partial class GpuCulling
     }
 
     // A character, or one of its shadows.
-    private static bool IsInOtherView(Vector3 center, float radius)
+    private static bool IsInOtherView(Vector3 center, float radius, bool withShadow)
     {
         if (Cameras.OthersSee(center, radius, world.Layers))
             return true;
+        if (!withShadow)
+            return false;
         foreach (Vector3 light in sunDirections)
             // As long as in culling.hlsl.
             if (Cameras.OthersSee(center, radius, world.Layers, light * Math.Min((2 * radius + ShadowDrop) / Math.Max(Math.Abs(light.y), .05f), 300)))
@@ -786,7 +803,7 @@ internal static unsafe partial class GpuCulling
         if (candidate.Renderer != null)
         {
             // Fresh, because the game may have changed it since the last read.
-            if (candidate.State == Visible)
+            if (candidate.State == Visible && !candidate.NoShadow)
                 candidate.ShadowMode = candidate.Renderer.shadowCastingMode;
             Write(candidate, state, from: candidate.State);
         }
@@ -811,7 +828,7 @@ internal static unsafe partial class GpuCulling
     }
 
     private static byte HiddenMode(Candidate candidate) =>
-        (byte)(candidate.State == Visible ? 0 : candidate.State == Off && candidate.ShadowMode != ShadowCastingMode.Off ? 2 : 1);
+        (byte)(candidate.State == Visible ? 0 : candidate.State == Off && candidate.CastsShadow ? 2 : 1);
 
     private static void Write(Candidate candidate, byte state, byte from = 255)
     {
@@ -824,7 +841,7 @@ internal static unsafe partial class GpuCulling
         if (from != Visible && from != ShadowOnly)
             HiddenRenderers.Show(renderer);
         if (candidate.ShadowMode != ShadowCastingMode.Off)
-            renderer.shadowCastingMode = state == ShadowOnly ? ShadowCastingMode.ShadowsOnly : candidate.ShadowMode;
+            renderer.shadowCastingMode = candidate.NoShadow ? ShadowCastingMode.Off : state == ShadowOnly ? ShadowCastingMode.ShadowsOnly : candidate.ShadowMode;
     }
 
     private static void ShowAll()
@@ -832,9 +849,8 @@ internal static unsafe partial class GpuCulling
         while (hidden.Count > 0)
             SetState(hidden[^1], Visible);
         Array.Clear(world.Votes, 0, world.Votes.Length);
-        hiddenNpcs.Clear();
+        // Characters stay hidden until the game's culling has its first result. It would show each for 5 seconds otherwise.
         npcsHidden = npcsForShadow = planesHidden = 0;
-        GameCulling.SetHiddenNpcs(hiddenNpcs);
     }
 
     // ---- For the rest of the plugin ----
@@ -857,7 +873,9 @@ internal static unsafe partial class GpuCulling
             Candidate item = world.Items[i];
             if ((world.Flags[i] & Alive) == 0 || item.Gated)
                 continue;
-            if (item.State == Off && item.ShadowMode != ShadowCastingMode.Off)
+            if (item.NoShadow)
+                stats.SmallShadowsOff++;
+            else if (item.State == Off && item.CastsShadow)
                 stats.ShadowsOff++;
             if ((world.Results[i] & 3) is not (OnScreen or Occluded))
                 continue;
@@ -875,7 +893,7 @@ internal static unsafe partial class GpuCulling
     {
         CullingStats stats = GetStats();
         string text = $"hidden {stats.HiddenDraws} of {stats.InViewDraws} background draws in view ({stats.Hidden}/{stats.InView} objects), " +
-            $"{stats.ShadowsOff} shadow casters off, characters hidden {stats.NpcsHidden}/{stats.Npcs} ({stats.NpcsForShadow} unseen kept for their shadow or another view), " +
+            $"{stats.ShadowsOff} shadow casters off, {DescribeSmallShadows(stats.SmallShadowsOff)}, characters hidden {stats.NpcsHidden}/{stats.Npcs} ({stats.NpcsForShadow} unseen kept for their shadow or another view), " +
             $"mirrors hidden {stats.MirrorPlanesHidden}/{stats.MirrorPlanes}, {stats.Objects} objects, {stats.Moving} moving, " +
             $"hidden +{hides}, shown +{shows} ({late} late on screen, {turned} in time after a turn), {unanswered} times without results, " +
             $"{(float)revealedObjects / perFrame:0} objects/frame back for other views, CPU {cpuMs / perFrame:0.00} ms/frame{DescribeViewsAndReset(perFrame)}";

@@ -173,7 +173,7 @@ internal static unsafe partial class GpuCulling
     {
         byte from = ShownState(candidate);
         // Fresh, because the game may have changed it since the last read.
-        if (candidate.State == Visible && !candidate.Shown)
+        if (candidate.State == Visible && !candidate.Shown && !candidate.NoShadow)
             candidate.ShadowMode = candidate.Renderer.shadowCastingMode;
         Write(candidate, state, from);
         candidate.ShownAs = state;

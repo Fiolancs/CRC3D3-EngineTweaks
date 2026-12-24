@@ -15,7 +15,7 @@ internal sealed class ConfigWindow : MonoBehaviour
     private Settings settings;
     private Rect area = new(20, 20, 400, 0);
     private CullingStats stats;
-    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth, mirrorMinPixels, mirrorLimit, mirrorDistance, reflectivity;
+    private float nextRefresh, hideAfter, minPixels, shadowDrop, characterRadius, mirrorDepth, mirrorMinPixels, mirrorLimit, mirrorDistance, reflectivity, smallInThird, smallInFourth, smallAtMost;
     private bool freedCursor, cursorWasVisible, wasOn, tuning, shrink;
 
     public static ConfigWindow Create(GameObject owner, Settings settings)
@@ -37,6 +37,9 @@ internal sealed class ConfigWindow : MonoBehaviour
         minPixels = settings.MinPixels.Value;
         shadowDrop = settings.ShadowDrop.Value;
         characterRadius = settings.CharacterRadius.Value;
+        smallInThird = settings.SmallInThird.Value;
+        smallInFourth = settings.SmallInFourth.Value;
+        smallAtMost = settings.SmallAtMost.Value;
         mirrorDepth = settings.MirrorDepth.Value;
         mirrorLimit = settings.MirrorLimit.Value;
         mirrorDistance = settings.MirrorDistance.Value;
@@ -127,6 +130,14 @@ internal sealed class ConfigWindow : MonoBehaviour
                 GUILayout.Label("Now: the game's, no world or main camera");
             if (settings.Mirrors.Value)
                 Toggle(settings.CullMirrors, $"Also inside mirrors: {GpuCulling.InMirrors.Hidden} of {GpuCulling.InMirrors.Objects} hidden");
+            bool dropsSmall = settings.SmallShadows.Value;
+            Toggle(settings.SmallShadows, $"Skip small far shadows: {stats.SmallShadowsOff} off");
+            if (dropsSmall)
+            {
+                smallInThird = Slider($"In cascade 3: under {smallInThird:0.0} shadow pixels, now {GpuCulling.ThirdLimit:0.0} m", smallInThird, 0, 40);
+                smallInFourth = Slider($"In cascade 4: under {smallInFourth:0.0} shadow pixels, now {GpuCulling.FourthLimit:0.0} m", smallInFourth, 0, 40);
+                smallAtMost = Slider($"But never objects over {smallAtMost:0.0} m", smallAtMost, 0, 10);
+            }
             if (tune)
                 DrawCullingTuning();
         }
@@ -176,6 +187,12 @@ internal sealed class ConfigWindow : MonoBehaviour
                 settings.ShadowDrop.Value = shadowDrop;
             if (!Mathf.Approximately(characterRadius, settings.CharacterRadius.Value))
                 settings.CharacterRadius.Value = characterRadius;
+            if (!Mathf.Approximately(smallInThird, settings.SmallInThird.Value))
+                settings.SmallInThird.Value = smallInThird;
+            if (!Mathf.Approximately(smallInFourth, settings.SmallInFourth.Value))
+                settings.SmallInFourth.Value = smallInFourth;
+            if (!Mathf.Approximately(smallAtMost, settings.SmallAtMost.Value))
+                settings.SmallAtMost.Value = smallAtMost;
             if (Mathf.RoundToInt(mirrorLimit) != settings.MirrorLimit.Value)
                 settings.MirrorLimit.Value = Mathf.RoundToInt(mirrorLimit);
             if (Mathf.RoundToInt(mirrorDepth) != settings.MirrorDepth.Value)

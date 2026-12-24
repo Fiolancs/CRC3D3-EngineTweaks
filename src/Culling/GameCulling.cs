@@ -149,6 +149,24 @@ internal static class GameCulling
         }
     }
 
+    /// <summary>For the log, also while the game's culling is in charge.</summary>
+    public static string DescribeNpcs()
+    {
+        GPUOnlyRenderer native = GPUOnlyRenderer.Instance;
+        if (native == null)
+            return "no characters";
+        int used = 0, unseen = 0;
+        for (int i = 0; i < native.NPCHighWater; i++)
+        {
+            if (!native.IsNPCSlotUsed(i))
+                continue;
+            used++;
+            if (!native.IsNPCVisible(i))
+                unseen++;
+        }
+        return $"the game sees {used - unseen} of {used} characters and mirrors";
+    }
+
     /// <summary>Every used slot is visible, except the given ones.</summary>
     public static void SetHiddenNpcs(HashSet<int> hidden)
     {

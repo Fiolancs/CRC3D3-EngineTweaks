@@ -2,6 +2,7 @@ using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using CRC3D_RenderOptimize.Culling;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize;
@@ -83,7 +84,7 @@ internal sealed class Hotkey : MonoBehaviour
         string speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
         if (!Mods.On)
         {
-            log.LogInfo($"{speed}, all modifications off");
+            log.LogInfo($"{speed}, all modifications off, {GameCulling.DescribeNpcs()}");
             return;
         }
         string flicker = Mods.DescribeFlicker();

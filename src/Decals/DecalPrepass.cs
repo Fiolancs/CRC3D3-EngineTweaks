@@ -151,8 +151,9 @@ internal static class DecalPrepass
                 uint result = results[start++] & 3;
                 if (decal == null || !live.Contains(decal))
                     continue;
-                // The prepass is on or off for all cameras together.
-                if (result is DepthTests.OnScreen or DepthTests.NearScreen || Cameras.OthersSee(center, radius, 1 << decal.gameObject.layer))
+                // The prepass is on or off for all cameras together. Beside the screen nothing tells whether a wall is in
+                // front, so a decal there does not count: it can appear a few frames late after a turn.
+                if (result == DepthTests.OnScreen || Cameras.OthersSee(center, radius, 1 << decal.gameObject.layer))
                     seen[decal] = Time.unscaledTime;
                 else if (!seen.ContainsKey(decal))
                     seen[decal] = float.MinValue;
@@ -207,11 +208,6 @@ internal static class DecalPrepass
         // The decal pass sets the keyword itself when it runs.
         if (!skip)
             Shader.DisableKeyword(Keyword);
-        Feature.Log.LogInfo($"Decal prepass {(skip ? "skipped" : "rendered")} ({live.Count} live decals)");
-        if (!skip)
-            foreach (DecalProjector decal in live)
-                if (decal != null)
-                    Feature.Log.LogInfo($"  decal{(IsRoomHidden(decal) ? " (room hidden)" : "")}: {ObjectPath.Of(decal.transform)} at {decal.transform.position}");
     }
 
     private static void BindStandIns()

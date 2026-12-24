@@ -17,6 +17,8 @@ internal sealed class Settings(ConfigFile config)
 
     public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", new KeyboardShortcut(KeyCode.F10),
         "Turns all modifications off, as if this plugin was not installed, and on again.");
+    public readonly ConfigEntry<bool> FixDirect3D12 = config.Bind("General", "FixDirect3D12Crash", false,
+        "Keeps the game from crashing with -force-d3d12 when a save is loaded. Only read when the game starts. Our culling and mirrors still need Direct3D 11.");
     public readonly ConfigEntry<int> HideAfter = config.Bind("Culling", "HideAfter", 2, new ConfigDescription(
         "Tests in a row, one per frame, that must not see an object before it is hidden.", new AcceptableValueRange<int>(1, 60)));
     public readonly ConfigEntry<float> MinPixels = config.Bind("Culling", "MinPixels", 3f, new ConfigDescription(
@@ -25,6 +27,16 @@ internal sealed class Settings(ConfigFile config)
         "Also hide in each mirror what cannot be seen there. Off: mirrors draw everything in their view.");
     public readonly ConfigEntry<bool> CullShadows = config.Bind("Culling", "Shadows", true,
         "Also skip the shadow of a hidden object when nothing it could fall on is visible. Characters always work this way.");
+
+    public readonly ConfigEntry<bool> SmallShadows = config.Bind("Culling", "SmallShadows", true,
+        "Skip the shadows of small objects in the two farthest of the sun's four shadow cascades.");
+    public readonly ConfigEntry<float> SmallInThird = config.Bind("Culling", "SmallShadowPixelsCascade3", 8f, new ConfigDescription(
+        "Objects whose longest side is shorter than this, in pixels of the shadow map, have no shadow beyond cascade 2. 8 are about 0.6 m " +
+        "on high shadow quality with a field of view of 35.", new AcceptableValueRange<float>(0f, 40f)));
+    public readonly ConfigEntry<float> SmallInFourth = config.Bind("Culling", "SmallShadowPixelsCascade4", 4f, new ConfigDescription(
+        "The same beyond cascade 3, where pixels are larger. 4 are about 1.4 m.", new AcceptableValueRange<float>(0f, 40f)));
+    public readonly ConfigEntry<float> SmallAtMost = config.Bind("Culling", "SmallShadowsMaxSize", 3f, new ConfigDescription(
+        "Objects longer than this, in metres, always keep their shadow, however large the pixels are.", new AcceptableValueRange<float>(0f, 10f)));
 
     public readonly ConfigEntry<float> ShadowDrop = config.Bind("Culling", "ShadowDrop", 30f, new ConfigDescription(
         "Metres below an object that its shadow is followed. Lower hides more shadow casters, but high objects lose shadows on the ground.",
@@ -63,6 +75,10 @@ internal sealed class Settings(ConfigFile config)
         GpuCulling.MinPixels = MinPixels.Value;
         GpuCulling.CullMirrors = CullMirrors.Value;
         GpuCulling.CullShadows = CullShadows.Value;
+        GpuCulling.DropSmallShadows = SmallShadows.Value;
+        GpuCulling.SmallInThird = SmallInThird.Value;
+        GpuCulling.SmallInFourth = SmallInFourth.Value;
+        GpuCulling.SmallAtMost = SmallAtMost.Value;
         GpuCulling.CharacterRadius = CharacterRadius.Value;
         GpuCulling.ShadowDrop = ShadowDrop.Value;
         MirrorViews.MaxDepth = MirrorDepth.Value;
