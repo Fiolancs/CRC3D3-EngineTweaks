@@ -42,6 +42,12 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<bool> Debug = config.Bind("Debug", "Enabled", false,
         "Name all cameras, passes and mirrors for RenderDoc, measure the main camera, log every mirror that goes on or off and every mirror that is seen in another, " +
         "and add zones to Tracy if that plugin is installed. Costs time. Only read when the game starts.");
+    public readonly ConfigEntry<bool> Profiling = config.Bind("Debug", "Profiling", false,
+        "Only with Enabled: measure every pass on the GPU, and every step of the frame and every script of the game on the CPU, with what the slow ones call, and count what is in the scene. " +
+        "Goes to the log together with LogStats, and to Tracy if that plugin is installed. Costs time. Only read when the game starts.");
+    public readonly ConfigEntry<float> SceneInterval = config.Bind("Debug", "SceneInterval", 30f, new ConfigDescription(
+        "Only with Profiling: seconds between two counts of everything in the scene. Each stops the game for a moment, which is not part of the times. 0: never.",
+        new AcceptableValueRange<float>(0f, 600f)));
     public readonly ConfigEntry<bool> DepthPriming = config.Bind("Debug", "DepthPriming", false,
         "Experiment, only with Enabled: use the depth prepass to skip hidden pixels. Some objects can disappear.");
     public readonly ConfigEntry<bool> LogStats = config.Bind("Debug", "LogStats", true,

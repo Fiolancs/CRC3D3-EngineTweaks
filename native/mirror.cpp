@@ -3,7 +3,7 @@
 // Main thread:   MirrorDraw stores a rectangle and returns the event ID that draws it.
 // Render thread: OnMirrorEvent, called by Unity through CommandBuffer.IssuePluginEvent.
 //
-// Also counts visible pixels, see counter.h, measures GPU time, and names parts of the frame for RenderDoc.
+// Also counts visible pixels, see counter.h, measures GPU time, see regions.h, and names parts of the frame for RenderDoc.
 #define NOMINMAX
 #include <d3d11_1.h>
 #include <wrl/client.h>
@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include "counter.h"
+#include "regions.h"
 #include "mirror_vertex.h"
 #include "mirror_pixel.h"
 #include "mirror_surface.h"
@@ -23,7 +24,7 @@ namespace
 {
 constexpr int RingSize = 4096, MaxNames = 1024;
 // Same as in Native.cs. The time events are for clock 0, those of the next one follow, two for each.
-constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, EndNameEvent = 19999, BeginNameEvent = 20000;
+constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, BeginFrameEvent = 19997, EndFrameEvent = 19998, EndNameEvent = 19999, BeginNameEvent = 20000;
 
 // Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
 // whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
@@ -55,6 +56,7 @@ Timer timers[64]; // a few a frame, read a few frames late
 Timer* openTimers[ClockCount];
 
 PixelCounters counters;
+RegionTimes<MaxNames> regions;
 
 std::wstring names[MaxNames]; // never changed once nameCount includes them
 std::atomic<int> nameCount{0};
@@ -87,6 +89,7 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
     device = newDevice;
     for (auto& timer : openTimers)
         timer = nullptr;
+    regions.Reset();
     TRY(device->CreateVertexShader(g_mirror_vertex, sizeof g_mirror_vertex, nullptr, &vertexShader));
     TRY(device->CreatePixelShader(g_mirror_pixel, sizeof g_mirror_pixel, nullptr, &pixelShader));
     TRY(device->CreatePixelShader(g_mirror_surface, sizeof g_mirror_surface, nullptr, &surfaceShader));
@@ -339,17 +342,27 @@ void __stdcall OnMirrorEvent(int id)
             counters.Collect(context.Get());
         }
     }
+    else if (id == BeginFrameEvent)
+        regions.BeginFrame(context.Get());
+    else if (id == EndFrameEvent)
+        regions.EndFrame(context.Get());
     else if (id == EndNameEvent)
+    {
+        regions.End(context.Get());
         Name(context.Get(), -1);
+    }
     else if (id >= BeginNameEvent && id < BeginNameEvent + nameCount)
+    {
         Name(context.Get(), id - BeginNameEvent);
+        regions.Begin(context.Get(), id - BeginNameEvent);
+    }
     else if (id >= 0 && id < RingSize)
         Draw(context.Get(), ring[id]);
 }
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 19; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 20; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.
@@ -433,3 +446,14 @@ EXPORT int MirrorAddName(const wchar_t* name)
     nameCount = index + 1;
     return BeginNameEvent + index;
 }
+
+// GPU time of all regions with the name of this event ID since the last call, and how many there were. Only measured
+// between BeginFrameEvent and EndFrameEvent.
+EXPORT int MirrorTakeRegionTime(int id, float* ms)
+{
+    *ms = 0;
+    return id >= BeginNameEvent && id < BeginNameEvent + nameCount ? regions.Take(id - BeginNameEvent, ms) : 0;
+}
+
+// Frames without region times since the last call.
+EXPORT int MirrorTakeLostFrames() { return regions.TakeLost(); }

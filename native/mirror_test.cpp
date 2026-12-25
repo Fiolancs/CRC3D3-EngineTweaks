@@ -372,6 +372,24 @@ int main(int count_, char**)
         printf("two clocks: %d outer, %.3f ms each, %d inner, %.3f ms each\n", outerCount, outerMs / std::max(1, outerCount), innerCount, innerMs / std::max(1, innerCount));
         Expect(outerCount >= 5 && innerCount >= 5 && outerMs / outerCount > innerMs / innerCount && innerMs > 0 && error() == 0, "two clocks");
     }
+    // A whole frame: a region in another, a frame whose end is missing, an end too many, and one name twice.
+    {
+        auto regionTime = (int (*)(int, float*))GetProcAddress(lib, "MirrorTakeRegionTime"); auto lostFrames = (int (*)())GetProcAddress(lib, "MirrorTakeLostFrames");
+        const int outside = addName(L"Outer"), inside = addName(L"Inner"), never = addName(L"Never closed"); int outerCount = 0, innerCount = 0, rounds = 0; float outerMs = 0, innerMs = 0;
+        CD3D11_TEXTURE2D_DESC big(DXGI_FORMAT_R16G16B16A16_FLOAT, 4096, 4096, 1, 1, D3D11_BIND_RENDER_TARGET); ComPtr<ID3D11Texture2D> work, copy; dev->CreateTexture2D(&big, nullptr, &work); dev->CreateTexture2D(&big, nullptr, &copy);
+        event(outside); event(19999); // not in a frame: not measured
+        const auto from = std::chrono::steady_clock::now();
+        while (outerCount < 5 && std::chrono::steady_clock::now() - from < std::chrono::seconds(5))
+        {
+            event(19997); event(never); event(19997); event(10002); event(outside); ctx->CopyResource(copy.Get(), work.Get());
+            for (int i = 0; i < 2; i++) { event(inside); ctx->CopyResource(work.Get(), copy.Get()); event(19999); }
+            ctx->CopyResource(copy.Get(), work.Get()); event(19999); event(19999); event(10003); event(19998); ctx->Flush(); rounds++; std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            outerCount += regionTime(outside, &ms); outerMs += ms; innerCount += regionTime(inside, &ms); innerMs += ms;
+        }
+        printf("regions: %d outer, %.3f ms each, %d inner, %.3f ms each, %d frames lost of %d\n", outerCount, outerMs / std::max(1, outerCount), innerCount, innerMs / std::max(1, innerCount), lostFrames(), 2 * rounds);
+        Expect(outerCount >= 5 && innerCount == 2 * outerCount && innerMs > 0 && outerMs > innerMs && regionTime(never, &ms) == 0 && regionTime(5, &ms) == 0 && regionTime(outside, &ms) >= 0 && error() == 0, "regions");
+        time(1, &ms); time(0, &ms);
+    }
     long long key; int pixels, counted = 0, off = 0;
     while (takeCount(counter, &key, &pixels)) { counted++; const long least = expected[key], most = least + extra[key]; off += pixels < least - least / 1000 - 2 || pixels > most + most / 1000 + 2; }
     // The same draw twice, once before the counts are forgotten and once after. Only the second may arrive. Another

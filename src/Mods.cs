@@ -4,6 +4,7 @@ using BepInEx.Logging;
 using CRC3D_RenderOptimize.Common;
 using CRC3D_RenderOptimize.Frames;
 using CRC3D_RenderOptimize.Mirrors;
+using CRC3D_RenderOptimize.Profiling;
 using HarmonyLib;
 
 namespace CRC3D_RenderOptimize;
@@ -15,7 +16,7 @@ internal static class Mods
 
     /// <summary>
     /// The kill switch. Off means that no method of the game is patched, nothing of ours renders, and everything we
-    /// changed is put back. Only the hotkeys, the window, the log line and DebugTools stay. Not saved: the game always starts with it on.
+    /// changed is put back. Only the hotkeys, the window, the log, DebugTools and Profile stay. Not saved: the game always starts with it on.
     /// </summary>
     public static bool On = true;
 
@@ -30,7 +31,11 @@ internal static class Mods
         folder = pluginFolder;
         Feature.Configure(id, logger);
         if (settings.Debug.Value)
-            DebugTools.Install(id, folder);
+        {
+            DebugTools.Install(id, folder, settings.Profiling.Value);
+            if (settings.Profiling.Value)
+                Profile.Install(id);
+        }
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
         FrameRate.Configure(value => settings.UncappedFrameRate.Value = value);
         // Always, because the row in the game's settings is needed to turn it on.

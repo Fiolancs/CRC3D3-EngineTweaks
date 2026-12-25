@@ -3,6 +3,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Profiling;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize;
@@ -20,6 +21,7 @@ internal sealed class Hotkey : MonoBehaviour
     private int framesSinceLog;
     private float longestFrame;
     private bool wasOn = Mods.On;
+    private bool restart; // the last frame was not a normal one
 
     public static void Configure(Settings newSettings, ManualLogSource logger)
     {
@@ -43,6 +45,7 @@ internal sealed class Hotkey : MonoBehaviour
 
     private void Update()
     {
+        using DebugTools.Zone zone = new("RenderOptimize.Update");
         if (IsPressed(settings.WindowKey.Value))
             window.Toggle();
         if (IsPressed(settings.KillKey.Value))
@@ -56,8 +59,13 @@ internal sealed class Hotkey : MonoBehaviour
             toast.Show(message);
         }
         // Here and not when a setting changes, because no frame is being rendered now.
-        if (Mods.Update())
+        if (Mods.Update() | restart)
+        {
+            restart = false;
             StartInterval();
+            return;
+        }
+        Profile.Update();
 
         framesSinceLog++;
         longestFrame = Mathf.Max(longestFrame, Time.unscaledDeltaTime);
@@ -74,6 +82,7 @@ internal sealed class Hotkey : MonoBehaviour
         lastLog = Time.unscaledTime;
         framesSinceLog = 0;
         longestFrame = 0;
+        Profile.Reset();
     }
 
     private void LogStats(float elapsed)
@@ -83,11 +92,10 @@ internal sealed class Hotkey : MonoBehaviour
             return;
         string speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
         if (!Mods.On)
-        {
             log.LogInfo($"{speed}, all modifications off{DebugTools.DescribeAndReset(framesSinceLog)}");
-            return;
-        }
-        log.LogInfo($"{speed} | {Mods.DescribeAndReset()}{DebugTools.DescribeAndReset(framesSinceLog)}");
+        else
+            log.LogInfo($"{speed} | {Mods.DescribeAndReset()}{DebugTools.DescribeAndReset(framesSinceLog)}");
+        restart = Profile.WriteLog(framesSinceLog, settings.SceneInterval.Value);
     }
 
     // Not KeyboardShortcut.IsDown: it ignores the shortcut while any other key, such as WASD, is held.

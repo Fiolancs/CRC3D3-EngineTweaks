@@ -186,7 +186,7 @@ internal static unsafe class StencilMirror
 
     private static void Plan(ScriptableRenderContext context, Camera screen)
     {
-        using DebugTools.Zone zone = new("Mirrors: plan");
+        using DebugTools.Zone zone = new("RenderOptimize.Mirrors.Plan");
         if (!Native.CreateObjects())
         {
             Fail("could not create the Direct3D objects");
@@ -306,6 +306,7 @@ internal static unsafe class StencilMirror
         {
             if (MirrorTree.Roots.Count == 0 && InView.Count == 0)
                 return;
+            DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "Unity.Submit, before the mirrors");
             cpu.Start();
             CommandBuffer commands = CommandBufferPool.Get("Mirrors");
             try
@@ -328,6 +329,7 @@ internal static unsafe class StencilMirror
             Flush(context, commands);
             CommandBufferPool.Release(commands);
             cpu.Stop();
+            DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "RenderOptimize.Mirrors.UnitySubmit");
             // If the main camera renders again, its mirrors are chosen again.
             MirrorTree.Clear();
             InView.Clear();
@@ -336,7 +338,7 @@ internal static unsafe class StencilMirror
 
     private static void Draw(ScriptableRenderContext context, CommandBuffer commands, ref RenderingData main)
     {
-        using DebugTools.Zone zone = new("Mirrors: draw");
+        using DebugTools.Zone zone = new("RenderOptimize.Mirrors.Record");
         ScriptableRenderer renderer = main.cameraData.renderer;
         GpuTimer.Mirrors.Mark(commands, true);
         MirrorViews.ShowSurfaces(); // the main camera's culling is done
@@ -354,7 +356,7 @@ internal static unsafe class StencilMirror
             DrawMirrors(context, commands, MirrorTree.Roots, ref main, 0);
         }
         // Last, because the mirrors that were drawn can hide others.
-        DebugTools.Begin(commands, "Count mirrors that are off");
+        DebugTools.Begin(commands, "RenderOptimize.Mirrors.CountHidden");
         foreach ((Mirror_2DandOculus mirror, Vector3[] corners) in InView)
             if (mirror != null && !MirrorTree.Roots.Exists(root => root.Mirror == mirror))
                 DrawQuad(commands, main.cameraData, MirrorViews.InFrontOfReplacement(mirror, corners), Step.Count, 0, default, mirror.GetInstanceID());
@@ -397,7 +399,7 @@ internal static unsafe class StencilMirror
     // The main camera has been culled already.
     private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData main)
     {
-        using DebugTools.Zone zone = new("Mirrors: cull a view");
+        using DebugTools.Zone zone = new("RenderOptimize.Mirrors.Cull");
         Camera screen = main.cameraData.camera;
         Camera camera = MirrorViews.SetUpCamera(node.Index, node.Mirror, node.View, screen);
         camera.targetTexture = screen.targetTexture; // for its size
@@ -420,7 +422,8 @@ internal static unsafe class StencilMirror
             throw new InvalidOperationException("no culling parameters for a mirror's camera");
         cameraData.renderer.SetupCullingParameters(ref parameters, ref cameraData);
         SetPlanes(ref parameters, node.View);
-        node.Data.cullResults = context.Cull(ref parameters);
+        using (new DebugTools.Zone("RenderOptimize.Mirrors.UnityCull"))
+            node.Data.cullResults = context.Cull(ref parameters);
         MirrorLights.Add(cameraData.renderer, ref node.Data);
     }
 
@@ -465,7 +468,7 @@ internal static unsafe class StencilMirror
             if (!mirror.Drawn)
                 continue;
             if (DebugTools.On)
-                DebugTools.Begin(commands, $"{mirror.Mirror.name}, {mirror.Depth} deep");
+                DebugTools.Begin(commands, $"RenderOptimize.Mirrors.View {mirror.Mirror.name}, {mirror.Depth} deep");
             if (count > 1)
                 DrawQuad(commands, view.cameraData, mirror.Corners, Step.Mark, mirror.Depth, default, mirror.Key);
             DrawQuad(commands, view.cameraData, mirror.Corners, Step.Clear, mirror.Depth, background);
@@ -481,7 +484,7 @@ internal static unsafe class StencilMirror
         ref RenderingData data = ref node.Data;
         ScriptableRenderer renderer = data.cameraData.renderer;
         RendererParts parts = RendererParts.Of(renderer);
-        DebugTools.Begin(commands, "Opaque and sky"); // before the view, which flips the triangles
+        DebugTools.Begin(commands, "RenderOptimize.Mirrors.OpaqueAndSky"); // before the view, which flips the triangles
         SetView(commands, renderer, node);
         commands.SetGlobalVector(passData, new Vector4(0, 0, 0, 1));
         commands.SetGlobalFloat(alphaToMask, data.cameraData.cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0);
@@ -506,7 +509,7 @@ internal static unsafe class StencilMirror
         DebugTools.End(commands);
         DrawMirrors(context, commands, node.Children, ref data, node.Depth);
 
-        DebugTools.Begin(commands, "Transparent");
+        DebugTools.Begin(commands, "RenderOptimize.Mirrors.Transparent");
         SetView(commands, renderer, node);
         commands.SetGlobalVector(passData, default);
         commands.SetGlobalFloat(alphaToMask, 0);
