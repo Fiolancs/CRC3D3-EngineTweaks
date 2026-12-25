@@ -149,7 +149,7 @@ internal static class MirrorViews
         if (DebugTools.On && !named.ContainsKey(key))
             named[key] = mirror.name;
         // Also those that are off, to notice when they can be seen again.
-        StencilMirror.InView.Add((mirror, (Vector3[])corners.Clone()));
+        StencilMirror.InView.Add(mirror);
         return memory.IsHidden(key, Time.unscaledTime);
     }
 
@@ -220,6 +220,8 @@ internal static class MirrorViews
                 continue;
             Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
             if (See(viewer, mirror, renderer, out _, out _) <= 0)
+                continue;
+            if (MirrorMeshes.Of(mirror) < 0)
                 continue;
             Bounds bounds = new(corners[0], Vector3.zero);
             foreach (Vector3 corner in corners)
@@ -374,11 +376,11 @@ internal static class MirrorViews
         return (Material)offMaterial.GetValue(mirror) == null && replacement != null && replacement != mirror.gameObject;
     }
 
-    /// <summary>Where a mirror that is off can be seen: in front of what the game shows in its place, if anything.</summary>
-    public static Vector3[] InFrontOfReplacement(Mirror_2DandOculus mirror, Vector3[] at)
+    /// <summary>How far a mirror that is off has to move to be seen: in front of what the game shows in its place, if anything.</summary>
+    public static Vector3 InFrontOfReplacement(Mirror_2DandOculus mirror)
     {
         const float lift = 0.02f; // metres
-        return HasReplacement(mirror) ? Array.ConvertAll(at, corner => corner + (NormalOf(mirror) * lift)) : at;
+        return HasReplacement(mirror) ? NormalOf(mirror) * lift : Vector3.zero;
     }
 
     // ---- Geometry ----
@@ -467,7 +469,7 @@ internal static class MirrorViews
             Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
             if (renderer != null && (mask & (1 << renderer.gameObject.layer)) != 0
                 && (view.MaxDistance <= 0 || NearestDepth(view, renderer.bounds) <= view.MaxDistance)
-                && Find(view, mirror, out Sighting sighting))
+                && Find(view, mirror, out Sighting sighting) && MirrorMeshes.Of(mirror) >= 0)
                 found.Add(sighting);
         }
         return found;

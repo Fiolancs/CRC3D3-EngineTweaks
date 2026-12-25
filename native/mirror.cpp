@@ -1,6 +1,6 @@
-// Draws a mirror's rectangle into the render target that Unity has bound, to limit a reflection to it.
+// Draws a mirror's mesh into the render target that Unity has bound, to limit a reflection to it.
 //
-// Main thread:   MirrorDraw stores a rectangle and returns the event ID that draws it.
+// Main thread:   MirrorDraw stores what to draw and returns the event ID that draws it.
 // Render thread: OnMirrorEvent, called by Unity through CommandBuffer.IssuePluginEvent.
 //
 // Also counts visible pixels, see counter.h, measures GPU time, see regions.h, and names parts of the frame for RenderDoc.
@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "counter.h"
 #include "regions.h"
 #include "mirror_vertex.h"
@@ -41,8 +42,18 @@ enum Step
     StepCount
 };
 
-struct Constants { float corners[4][4], color[4], rays[4][4], reflectivity; BOOL hasTint; float unused[2]; };
-struct Command { Constants values; int step, depth; PixelCounters::Ticket ticket; ComPtr<ID3D11ShaderResourceView> tint; };
+// Part of a Unity mesh, whose buffers these are. All steps for a mirror use the same one, so they cover the same samples.
+struct Mesh
+{
+    ComPtr<ID3D11Buffer> vertices, indices;
+    UINT stride = 0, offset = 0, first = 0, count = 0; // offset: of the position in a vertex
+    DXGI_FORMAT format = DXGI_FORMAT_R16_UINT;
+    int base = 0;
+};
+std::vector<Mesh> meshes; // only used on the main thread. Without vertices: free
+
+struct Constants { float toClip[4][4], toEye[4][4], color[4], area[4], height, reflectivity; BOOL hasTint, toFarPlane; }; // see mirror.hlsl
+struct Command { Constants values; Mesh mesh; int step, depth; PixelCounters::Ticket ticket; ComPtr<ID3D11ShaderResourceView> tint; };
 Command ring[RingSize]; // far more than two frames need
 int nextCommand;
 
@@ -66,6 +77,7 @@ std::atomic<float> gpuMs[ClockCount];
 
 ComPtr<ID3D11Device> device;
 ComPtr<ID3D11VertexShader> vertexShader;
+ComPtr<ID3D11InputLayout> inputLayout;
 ComPtr<ID3D11PixelShader> pixelShader, surfaceShader;
 ComPtr<ID3D11SamplerState> sampler;
 ComPtr<ID3D11Buffer> constants;
@@ -91,9 +103,11 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
         timer = nullptr;
     regions.Reset();
     TRY(device->CreateVertexShader(g_mirror_vertex, sizeof g_mirror_vertex, nullptr, &vertexShader));
+    const D3D11_INPUT_ELEMENT_DESC position{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0};
+    TRY(device->CreateInputLayout(&position, 1, g_mirror_vertex, sizeof g_mirror_vertex, &inputLayout));
     TRY(device->CreatePixelShader(g_mirror_pixel, sizeof g_mirror_pixel, nullptr, &pixelShader));
     TRY(device->CreatePixelShader(g_mirror_surface, sizeof g_mirror_surface, nullptr, &surfaceShader));
-    CD3D11_SAMPLER_DESC samplerDesc(D3D11_DEFAULT); // clamps, for samples just outside of the rectangle
+    CD3D11_SAMPLER_DESC samplerDesc(D3D11_DEFAULT); // clamps, for samples just outside of the mirror
     samplerDesc.Filter = D3D11_FILTER_ANISOTROPIC;
     samplerDesc.MaxAnisotropy = 8;
     TRY(device->CreateSamplerState(&samplerDesc, &sampler));
@@ -162,6 +176,9 @@ struct SavedState
     ComPtr<ID3D11ShaderResourceView> pixelTexture;
     ComPtr<ID3D11SamplerState> pixelSampler;
     ComPtr<ID3D11InputLayout> layout;
+    ComPtr<ID3D11Buffer> vertices, indices;
+    UINT stride, offset, indexOffset;
+    DXGI_FORMAT indexFormat;
     D3D11_PRIMITIVE_TOPOLOGY topology;
     ComPtr<ID3D11RasterizerState> raster;
     D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -184,6 +201,8 @@ struct SavedState
         c->PSGetShaderResources(0, 1, &pixelTexture);
         c->PSGetSamplers(0, 1, &pixelSampler);
         c->IAGetInputLayout(&layout);
+        c->IAGetVertexBuffers(0, 1, &vertices, &stride, &offset);
+        c->IAGetIndexBuffer(&indices, &indexFormat, &indexOffset);
         c->IAGetPrimitiveTopology(&topology);
         c->RSGetState(&raster);
         c->RSGetViewports(&viewportCount, viewports);
@@ -203,6 +222,8 @@ struct SavedState
         context->PSSetShaderResources(0, 1, pixelTexture.GetAddressOf());
         context->PSSetSamplers(0, 1, pixelSampler.GetAddressOf());
         context->IASetInputLayout(layout.Get());
+        context->IASetVertexBuffers(0, 1, vertices.GetAddressOf(), &stride, &offset);
+        context->IASetIndexBuffer(indices.Get(), indexFormat, indexOffset);
         context->IASetPrimitiveTopology(topology);
         context->RSSetState(raster.Get());
         context->RSSetViewports(viewportCount, viewports);
@@ -249,8 +270,11 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     }
     context->VSSetConstantBuffers(0, 1, constants.GetAddressOf());
     context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
-    context->IASetInputLayout(nullptr);
-    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    const auto& mesh = command.mesh;
+    context->IASetInputLayout(inputLayout.Get());
+    context->IASetVertexBuffers(0, 1, mesh.vertices.GetAddressOf(), &mesh.stride, &mesh.offset);
+    context->IASetIndexBuffer(mesh.indices.Get(), mesh.format, 0);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const CD3D11_VIEWPORT viewport(0.f, 0.f, (float)size.Width, (float)size.Height);
     context->RSSetViewports(1, &viewport);
     const auto step = command.step;
@@ -261,7 +285,7 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     context->OMSetDepthStencilState(depthStates[step][inside].Get(), value);
 
     auto* counter = counters.Begin(context, command.ticket, size.SampleDesc.Count);
-    context->Draw(4, 0);
+    context->DrawIndexed(mesh.count, mesh.first, mesh.base);
     counters.End(context, counter);
     return true;
 }
@@ -362,7 +386,7 @@ void __stdcall OnMirrorEvent(int id)
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 20; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 21; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.
@@ -390,30 +414,69 @@ EXPORT void MirrorReleaseTint(ID3D11ShaderResourceView* view)
     if (view) view->Release(); // Commands that still need it hold their own reference.
 }
 
-// corners: 4 positions in clip space, in order around the mirror. Returns the event ID to issue.
-// counter: -1, or for Mark and Count, to have the visible pixels counted under that key, see CounterTake.
-// tint: null, or for Restore, with its corners in the same order: (0, 0), (1, 0), (1, 1), (0, 1).
-// rays: from the eye to the corners, and the distance from the eye to the mirror's plane, 4 times. Only used with a
-// reflectivity below 1, for Restore: the share of the light that is reflected straight on.
-EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, int counter, INT64 key, ID3D11ShaderResourceView* tint, const float* rays, float reflectivity)
+// A part of a mesh, for MirrorDraw: triangles, with positions of three floats at the offset in each vertex. The buffers are
+// kept until MirrorReleaseMesh. Returns -1 if they are not a vertex and an index buffer, -2 if they are too small.
+EXPORT int MirrorCreateMesh(ID3D11Resource* vertices, ID3D11Resource* indices, int stride, int offset, int vertexCount, int indexSize, int first, int count, int base)
 {
+    Mesh mesh;
+    if (!vertices || !indices || FAILED(vertices->QueryInterface(IID_PPV_ARGS(&mesh.vertices))) || FAILED(indices->QueryInterface(IID_PPV_ARGS(&mesh.indices))))
+        return -1;
+    D3D11_BUFFER_DESC vertexDesc, indexDesc;
+    mesh.vertices->GetDesc(&vertexDesc);
+    mesh.indices->GetDesc(&indexDesc);
+    if (!(vertexDesc.BindFlags & D3D11_BIND_VERTEX_BUFFER) || !(indexDesc.BindFlags & D3D11_BIND_INDEX_BUFFER))
+        return -1;
+    if (offset < 0 || offset + 12 > stride || first < 0 || count < 3 || INT64(stride) * vertexCount > vertexDesc.ByteWidth || (INT64(first) + count) * indexSize > indexDesc.ByteWidth)
+        return -2;
+    mesh.stride = stride;
+    mesh.offset = offset;
+    mesh.format = indexSize == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+    mesh.first = first;
+    mesh.count = count;
+    mesh.base = base;
+    size_t handle = 0;
+    while (handle < meshes.size() && meshes[handle].vertices)
+        handle++;
+    if (handle == meshes.size())
+        meshes.emplace_back();
+    meshes[handle] = std::move(mesh);
+    return int(handle);
+}
+
+EXPORT void MirrorReleaseMesh(int mesh)
+{
+    if (mesh >= 0 && mesh < int(meshes.size()))
+        meshes[mesh] = {}; // Commands that still need it hold their own reference.
+}
+
+// Returns the event ID to issue, or -1 if there is no such mesh. Matrices are column by column, like Unity's.
+// toClip, toEye: from the mesh to clip space, and to the world as seen from the eye.
+// area: of the mesh, in x and y: the least, and 1 / size.
+// counter: -1, or for Mark and Count, to have the visible pixels counted under that key, see CounterTake.
+// tint: null, or for Restore, stretched over the area.
+// height, reflectivity: the distance from the eye to the mirror's plane, and for Restore the share of the light that is
+// reflected straight on.
+EXPORT int MirrorDraw(int mesh, const float* toClip, const float* toEye, const float* area, float height, const float* color, int step, int depth, int counter, INT64 key, ID3D11ShaderResourceView* tint, float reflectivity)
+{
+    if (mesh < 0 || mesh >= int(meshes.size()) || !meshes[mesh].vertices)
+        return -1;
     const int index = nextCommand;
     nextCommand = (nextCommand + 1) % RingSize;
     auto& command = ring[index];
-    memcpy(command.values.corners, corners, sizeof command.values.corners);
-    memcpy(command.values.color, color, sizeof command.values.color);
-    // Moved to the far plane. All corners, so nothing gets clipped that was marked.
-    if (step == Clear)
-        for (auto& corner : command.values.corners)
-            corner[2] = 0;
+    auto& values = command.values;
+    memcpy(values.toClip, toClip, sizeof values.toClip);
+    memcpy(values.toEye, toEye, sizeof values.toEye);
+    memcpy(values.color, color, sizeof values.color);
+    memcpy(values.area, area, sizeof values.area);
+    values.height = height;
+    values.reflectivity = reflectivity;
+    values.hasTint = tint != nullptr;
+    values.toFarPlane = step == Clear;
+    command.mesh = meshes[mesh];
     command.step = step;
     command.depth = depth;
     command.ticket = counters.NewTicket(counter, key);
     command.tint = tint;
-    command.values.hasTint = tint != nullptr;
-    command.values.reflectivity = rays ? reflectivity : 1;
-    if (rays)
-        memcpy(command.values.rays, rays, sizeof command.values.rays);
     return index;
 }
 

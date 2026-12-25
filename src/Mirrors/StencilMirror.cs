@@ -13,7 +13,7 @@ namespace CRC3D_RenderOptimize.Mirrors;
 
 /// <summary>
 /// Draws the mirrors straight into the main camera's image instead of textures. Once the main camera has its opaque
-/// objects and its sky, the visible part of a mirror is marked in the stencil, the reflection is drawn where the mark is, and the
+/// objects and its sky, the visible part of a mirror's mesh is marked in the stencil, the reflection is drawn where the mark is, and the
 /// depth of the mirror's surface is put back. So nothing hidden behind something in front of the mirror is ever shaded.
 ///
 /// Mirrors seen in a mirror are drawn the same way, before its transparent objects. Each depth has a mark of
@@ -41,7 +41,7 @@ internal static unsafe class StencilMirror
     private enum Step { Mark, Clear, Restore, Paint, Count }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int DrawFunction(Vector4* corners, Color* color, Step step, int depth, int counter, long key, IntPtr tint, Vector4* rays, float reflectivity);
+    private delegate int DrawFunction(int mesh, Matrix4x4* toClip, Matrix4x4* toEye, Vector4* area, float height, Color* color, Step step, int depth, int counter, long key, IntPtr tint, float reflectivity);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr CreateTintFunction(IntPtr texture);
@@ -63,7 +63,7 @@ internal static unsafe class StencilMirror
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
 
     /// <summary>Mirrors in the main camera's view, to count how much of each can be seen. Those that are drawn are counted then.</summary>
-    public static readonly List<(Mirror_2DandOculus Mirror, Vector3[] Corners)> InView = [];
+    public static readonly List<Mirror_2DandOculus> InView = [];
 
     private static Feature self;
     private static MirrorPass pass;
@@ -100,6 +100,7 @@ internal static unsafe class StencilMirror
         self = owner;
         counter ??= new PixelCounter();
         draw = Native.Load<DrawFunction>("MirrorDraw");
+        MirrorMeshes.Prepare();
         createTint = Native.Load<CreateTintFunction>("MirrorCreateTint");
         releaseTint = Native.Load<ReleaseTintFunction>("MirrorReleaseTint");
         takeError = Native.Load<Native.GetIntFunction>("MirrorTakeError");
@@ -144,6 +145,7 @@ internal static unsafe class StencilMirror
     {
         InView.Clear();
         Choose(null);
+        MirrorMeshes.Clear();
     }
 
     /// <summary>What was visible of each mirror a few frames ago. Before the mirrors of this frame are chosen.</summary>
@@ -357,9 +359,9 @@ internal static unsafe class StencilMirror
         }
         // Last, because the mirrors that were drawn can hide others.
         DebugTools.Begin(commands, "RenderOptimize.Mirrors.CountHidden");
-        foreach ((Mirror_2DandOculus mirror, Vector3[] corners) in InView)
+        foreach (Mirror_2DandOculus mirror in InView)
             if (mirror != null && !MirrorTree.Roots.Exists(root => root.Mirror == mirror))
-                DrawQuad(commands, main.cameraData, MirrorViews.InFrontOfReplacement(mirror, corners), Step.Count, 0, default, mirror.GetInstanceID());
+                DrawSurface(commands, main.cameraData, mirror, Step.Count, 0, default, mirror.GetInstanceID(), MirrorViews.InFrontOfReplacement(mirror));
         DebugTools.End(commands);
     }
 
@@ -448,15 +450,15 @@ internal static unsafe class StencilMirror
             if (mirror.Drawn)
                 count++;
             else // to notice when more of it can be seen
-                DrawQuad(commands, view.cameraData, MirrorViews.InFrontOfReplacement(mirror.Mirror, mirror.Corners), Step.Count, depth, default, mirror.Key);
+                DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Count, depth, default, mirror.Key, MirrorViews.InFrontOfReplacement(mirror.Mirror));
         if (count == 0)
             return;
         // Nothing has drawn the surfaces. Several need their depth, because one can be in front of another.
         foreach (MirrorNode mirror in mirrors)
             if (mirror.Drawn && count == 1)
-                DrawQuad(commands, view.cameraData, mirror.Corners, Step.Mark, mirror.Depth, default, mirror.Key);
+                DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Mark, mirror.Depth, default, mirror.Key);
             else if (mirror.Drawn)
-                DrawQuad(commands, view.cameraData, mirror.Corners, Step.Paint, depth, default);
+                DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Paint, depth, default);
         Camera camera = view.cameraData.camera;
         bool hasSky = HasSky(camera);
         // The sky and what is in front of it cover everything, so there is no color to clear.
@@ -470,11 +472,11 @@ internal static unsafe class StencilMirror
             if (DebugTools.On)
                 DebugTools.Begin(commands, $"RenderOptimize.Mirrors.View {mirror.Mirror.name}, {mirror.Depth} deep");
             if (count > 1)
-                DrawQuad(commands, view.cameraData, mirror.Corners, Step.Mark, mirror.Depth, default, mirror.Key);
-            DrawQuad(commands, view.cameraData, mirror.Corners, Step.Clear, mirror.Depth, background);
+                DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Mark, mirror.Depth, default, mirror.Key);
+            DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Clear, mirror.Depth, background);
             DrawContents(context, commands, mirror);
             tinted.TryGetValue(mirror.Mirror, out IntPtr tint);
-            DrawQuad(commands, view.cameraData, mirror.Corners, Step.Restore, mirror.Depth, default, tint: tint, reflectivity: Reflectivity);
+            DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Restore, mirror.Depth, default, tint: tint, reflectivity: Reflectivity);
             DebugTools.End(commands);
         }
     }
@@ -579,23 +581,23 @@ internal static unsafe class StencilMirror
         context.DrawRenderers(node.Data.cullResults, ref settings, ref filter, ref onlyMarked);
     }
 
-    private static void DrawQuad(CommandBuffer commands, in CameraData cameraData, Vector3[] quad, Step step, int depth, Color color, long key = 0, IntPtr tint = default, float reflectivity = 1)
+    // All steps use the mirror's own mesh, so that what one of them marks, the others cover to the last sample.
+    private static void DrawSurface(CommandBuffer commands, in CameraData cameraData, Mirror_2DandOculus mirror, Step step, int depth, Color color,
+        long key = 0, Vector3 lift = default, IntPtr tint = default, float reflectivity = 1)
     {
+        Renderer renderer = MirrorViews.SurfaceOf(mirror).Renderer;
         CameraData copy = cameraData;
-        Matrix4x4 matrix = copy.GetGPUProjectionMatrix() * copy.GetViewMatrix();
-        Vector4* points = stackalloc Vector4[4];
-        for (int i = 0; i < 4; i++)
-            points[i] = matrix * new Vector4(quad[i].x, quad[i].y, quad[i].z, 1);
-        // From the eye of this view: seen in a mirror, that is the reflected one.
-        Vector3 eye = cameraData.worldSpaceCameraPos;
-        float height = Math.Abs(Vector3.Dot(Vector3.Cross(quad[1] - quad[0], quad[3] - quad[0]).normalized, quad[0] - eye));
-        Vector4* rays = stackalloc Vector4[4];
-        for (int i = 0; i < 4; i++)
-        {
-            Vector3 ray = quad[i] - eye;
-            rays[i] = new Vector4(ray.x, ray.y, ray.z, height);
-        }
-        commands.IssuePluginEvent(Native.RenderEvent, draw(points, &color, step, depth, key != 0 ? counter.Handle : -1, key, tint, rays, reflectivity));
+        Vector3 eye = cameraData.worldSpaceCameraPos; // of this view: seen in a mirror, that is the reflected one
+        Matrix4x4 toWorld = Matrix4x4.Translate(lift) * renderer.localToWorldMatrix;
+        Matrix4x4 toClip = copy.GetGPUProjectionMatrix() * copy.GetViewMatrix() * toWorld, toEye = Matrix4x4.Translate(-eye) * toWorld;
+        // The same rectangle as in MirrorViews.See, whose corners the tint is stretched over.
+        Bounds bounds = renderer.localBounds;
+        Vector4 area = new(bounds.min.x, bounds.min.y, 1 / bounds.size.x, 1 / bounds.size.y);
+        float height = Math.Abs(Vector3.Dot(MirrorViews.NormalOf(mirror).normalized, toEye.MultiplyPoint3x4(bounds.center)));
+        int id = draw(MirrorMeshes.Of(mirror), &toClip, &toEye, &area, height, &color, step, depth, key != 0 ? counter.Handle : -1, key, tint, reflectivity);
+        if (id < 0)
+            throw new InvalidOperationException($"the mesh of '{mirror.name}' is gone");
+        commands.IssuePluginEvent(Native.RenderEvent, id);
     }
 
     // The stencil alone gives the right picture, but the graphics card still shades most of what lies outside a mirror in
