@@ -18,6 +18,7 @@ namespace CRC3D_RenderOptimize.Common;
 /// </summary>
 internal static class DebugTools
 {
+    private const int TracyVersion = 3; // of its TracyApi
     private const int EndNameEvent = 19999; // same as in mirror.cpp
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
@@ -27,9 +28,10 @@ internal static class DebugTools
     private static readonly Dictionary<(Type Pass, RenderPassEvent Event), string> passNames = [];
     private static readonly Stopwatch mainCpu = new(), stockMirrorCpu = new();
     private static AddNameFunction addName;
-    private static Func<string, IDisposable> zone;
+    private static Action<string> beginZone; // null: no Tracy
+    private static Action endZone;
     private static int otherName;
-    private static IDisposable mainZone;
+    private static Zone mainZone;
     private static UniversalRenderer primed;
     private static DepthPrimingMode primedBefore;
 
@@ -64,10 +66,24 @@ internal static class DebugTools
         {
             Feature.Log.LogError($"No names for RenderDoc and no times: {exception}");
         }
-        MethodInfo tracy = AccessTools.TypeByName("CRC3D_Tracy.TracyApi") is { } api ? AccessTools.Method(api, "Zone", [typeof(string)]) : null;
-        if (tracy != null)
-            zone = AccessTools.MethodDelegate<Func<string, IDisposable>>(tracy);
-        Feature.Log.LogInfo($"Debugging: {(On ? "on" : "failed")}, Tracy {(zone != null ? "found" : "not found")}. This costs some time in every frame");
+        ConnectTracy();
+        Feature.Log.LogInfo($"Debugging: {(On ? "on" : "failed")}, Tracy {(beginZone != null ? "found" : "not used")}. This costs some time in every frame");
+    }
+
+    // Only by name: this plugin has to build and run without Tracy.
+    private static void ConnectTracy()
+    {
+        if (AccessTools.TypeByName("CRC3D_Tracy.TracyApi") is not { } api)
+            return;
+        object version = AccessTools.Field(api, "Version")?.GetValue(null);
+        MethodInfo begin = AccessTools.Method(api, "BeginZone", [typeof(string)]), end = AccessTools.Method(api, "EndZone", []);
+        if (version is not TracyVersion || begin == null || end == null)
+        {
+            Feature.Log.LogWarning($"No zones in Tracy: its interface has version {version ?? "unknown"}, and we need {TracyVersion} with BeginZone and EndZone");
+            return;
+        }
+        endZone = AccessTools.MethodDelegate<Action>(end);
+        beginZone = AccessTools.MethodDelegate<Action<string>>(begin);
     }
 
     private static MethodInfo Method(Type type, string name) =>
@@ -75,8 +91,23 @@ internal static class DebugTools
 
     // ---- For our own code ----
 
-    /// <summary>Part of a method, for Tracy. Null without it, which using accepts.</summary>
-    public static IDisposable Zone(string name) => zone?.Invoke(name);
+    /// <summary>Part of a method, for Tracy: <c>using DebugTools.Zone zone = new("name")</c>. Does nothing without it.</summary>
+    public readonly struct Zone : IDisposable
+    {
+        private readonly bool open;
+
+        public Zone(string name)
+        {
+            open = beginZone != null;
+            beginZone?.Invoke(name);
+        }
+
+        public void Dispose()
+        {
+            if (open)
+                endZone();
+        }
+    }
 
     /// <summary>
     /// Opens a region for RenderDoc. Unity forgets that triangles are flipped after this and End, so set that afterwards.
@@ -129,7 +160,7 @@ internal static class DebugTools
         if (main)
         {
             mainCpu.Start();
-            mainZone = Zone("Main camera");
+            mainZone = new Zone("Main camera");
             if (DepthPriming && cameraData.renderer is UniversalRenderer renderer)
             {
                 primed = renderer;
@@ -151,8 +182,8 @@ internal static class DebugTools
         if (primed != null)
             primed.depthPrimingMode = primedBefore;
         primed = null;
-        mainZone?.Dispose();
-        mainZone = null;
+        mainZone.Dispose();
+        mainZone = default;
         mainCpu.Stop();
     }
 

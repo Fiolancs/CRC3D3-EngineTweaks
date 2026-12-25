@@ -176,7 +176,7 @@ internal static class MirrorViews
             return;
         try
         {
-            using IDisposable zone = DebugTools.Zone("Mirrors: choose");
+            using DebugTools.Zone zone = new("Mirrors: choose");
             if (camera.orthographic)
                 throw new NotSupportedException("the main camera has no perspective");
             NestedViews.Update();

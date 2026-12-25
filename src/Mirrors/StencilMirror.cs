@@ -186,7 +186,7 @@ internal static unsafe class StencilMirror
 
     private static void Plan(ScriptableRenderContext context, Camera screen)
     {
-        using IDisposable zone = DebugTools.Zone("Mirrors: plan");
+        using DebugTools.Zone zone = new("Mirrors: plan");
         if (!Native.CreateObjects())
         {
             Fail("could not create the Direct3D objects");
@@ -336,7 +336,7 @@ internal static unsafe class StencilMirror
 
     private static void Draw(ScriptableRenderContext context, CommandBuffer commands, ref RenderingData main)
     {
-        using IDisposable zone = DebugTools.Zone("Mirrors: draw");
+        using DebugTools.Zone zone = new("Mirrors: draw");
         ScriptableRenderer renderer = main.cameraData.renderer;
         GpuTimer.Mirrors.Mark(commands, true);
         MirrorViews.ShowSurfaces(); // the main camera's culling is done
@@ -397,7 +397,7 @@ internal static unsafe class StencilMirror
     // The main camera has been culled already.
     private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData main)
     {
-        using IDisposable zone = DebugTools.Zone("Mirrors: cull a view");
+        using DebugTools.Zone zone = new("Mirrors: cull a view");
         Camera screen = main.cameraData.camera;
         Camera camera = MirrorViews.SetUpCamera(node.Index, node.Mirror, node.View, screen);
         camera.targetTexture = screen.targetTexture; // for its size
