@@ -9,8 +9,8 @@ using UnityEngine.Rendering.Universal;
 namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>
-/// Tells the mirrors about every camera right before Unity culls for it. Mirrors raise no camera events, so this hooks
-/// the method that all cameras go through.
+/// Tells the mirrors about the main camera: before anything renders, and right before Unity culls for it. There is no event
+/// for the second, so this hooks the method that all cameras go through.
 /// </summary>
 internal static class Cameras
 {
@@ -22,8 +22,7 @@ internal static class Cameras
 
     // Null while nobody wants to know.
     public static Action<Camera> BeforeFrame; // with the main camera, before any camera renders
-    public static CameraHandler BeforeMain;
-    public static CameraHandler Limit; // any other camera, whose view can be narrowed
+    public static CameraHandler BeforeMain; // right before Unity culls for it
 
     /// <summary>Minigames can render without the main camera. What depends on it has to leave everything to the game then.</summary>
     public static bool IsMainActive => Time.frameCount - mainFrame <= MainTimeout;
@@ -63,12 +62,8 @@ internal static class Cameras
 
     private static void BeforeCamera(ref CameraData cameraData)
     {
-        if (!IsMain(cameraData.camera))
-        {
-            Limit?.Invoke(ref cameraData);
-            return;
-        }
-        BeforeMain?.Invoke(ref cameraData);
+        if (IsMain(cameraData.camera))
+            BeforeMain?.Invoke(ref cameraData);
     }
 
     /// <summary>Frames of the main camera since the last call.</summary>

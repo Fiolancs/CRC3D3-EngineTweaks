@@ -2,14 +2,16 @@
 //
 // Main thread:   MirrorDraw stores a rectangle and returns the event ID that draws it.
 // Render thread: OnMirrorEvent, called by Unity through CommandBuffer.IssuePluginEvent.
+//
+// Also counts visible pixels, see counter.h, measures GPU time, and names parts of the frame for RenderDoc.
 #define NOMINMAX
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
-#include <vector>
+#include <string>
+#include "counter.h"
 #include "mirror_vertex.h"
 #include "mirror_pixel.h"
 #include "mirror_surface.h"
@@ -19,7 +21,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-constexpr int RingSize = 4096, BeginTimeEvent = 10000, EndTimeEvent = 10001;
+constexpr int RingSize = 4096, MaxNames = 1024;
+// Same as in Native.cs. The time events are for clock 0, those of the next one follow, two for each.
+constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, EndNameEvent = 19999, BeginNameEvent = 20000;
 
 // Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
 // whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
@@ -37,34 +41,26 @@ enum Step
 };
 
 struct Constants { float corners[4][4], color[4], rays[4][4], reflectivity; BOOL hasTint; float unused[2]; };
-struct Command { Constants values; int step, depth, generation; INT64 key; ComPtr<ID3D11ShaderResourceView> tint; };
+struct Command { Constants values; int step, depth; PixelCounters::Ticket ticket; ComPtr<ID3D11ShaderResourceView> tint; };
 Command ring[RingSize]; // far more than two frames need
 int nextCommand;
 
 struct Timer
 {
     ComPtr<ID3D11Query> disjoint, begin, end;
+    int clock = 0;
     bool busy = false;
 };
 Timer timers[64]; // a few a frame, read a few frames late
-Timer* openTimer;
+Timer* openTimers[ClockCount];
 
-struct Counter
-{
-    ComPtr<ID3D11Query> query;
-    INT64 key;
-    int generation;
-    UINT samples;
-    bool busy = false;
-};
-Counter counters[1024]; // without a free one a mirror is not counted for a frame
-struct Count { INT64 key; int pixels; };
-std::mutex countsLock;
-std::vector<Count> counts;
-std::atomic<int> generation{0}; // counts of an earlier one mean nothing any more, see MirrorForgetCounts
+PixelCounters counters;
 
-std::atomic<int> lastError{0}, timed{0}; // error: line of the failing call
-std::atomic<float> gpuMs{0};
+std::wstring names[MaxNames]; // never changed once nameCount includes them
+std::atomic<int> nameCount{0};
+
+std::atomic<int> lastError{0}, timed[ClockCount]; // error: line of the failing call
+std::atomic<float> gpuMs[ClockCount];
 
 ComPtr<ID3D11Device> device;
 ComPtr<ID3D11VertexShader> vertexShader;
@@ -74,6 +70,7 @@ ComPtr<ID3D11Buffer> constants;
 ComPtr<ID3D11RasterizerState> plain, inFront;
 ComPtr<ID3D11BlendState> withColor, noColor, multiply;
 ComPtr<ID3D11DepthStencilState> depthStates[StepCount][2]; // [1]: inside another mirror
+bool ready; // all of these, the timers and the counters exist
 
 bool Check(HRESULT result, int line)
 {
@@ -84,10 +81,12 @@ bool Check(HRESULT result, int line)
 
 bool CreateDeviceObjects(ID3D11Device* newDevice)
 {
-    if (device.Get() == newDevice && depthStates[StepCount - 1][1])
+    if (device.Get() == newDevice && ready)
         return true;
+    ready = false;
     device = newDevice;
-    openTimer = nullptr;
+    for (auto& timer : openTimers)
+        timer = nullptr;
     TRY(device->CreateVertexShader(g_mirror_vertex, sizeof g_mirror_vertex, nullptr, &vertexShader));
     TRY(device->CreatePixelShader(g_mirror_pixel, sizeof g_mirror_pixel, nullptr, &pixelShader));
     TRY(device->CreatePixelShader(g_mirror_surface, sizeof g_mirror_surface, nullptr, &surfaceShader));
@@ -142,12 +141,8 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
         TRY(device->CreateQuery(&timeDesc, &timer.begin));
         TRY(device->CreateQuery(&timeDesc, &timer.end));
     }
-    CD3D11_QUERY_DESC countDesc(D3D11_QUERY_OCCLUSION);
-    for (auto& counter : counters)
-    {
-        counter = {};
-        TRY(device->CreateQuery(&countDesc, &counter.query));
-    }
+    TRY(counters.CreateObjects(device.Get()));
+    ready = true;
     return true;
 }
 
@@ -262,25 +257,9 @@ bool Draw(ID3D11DeviceContext* context, const Command& command)
     const UINT8 value = ValueOf(step == Mark && inside ? command.depth - 1 : command.depth);
     context->OMSetDepthStencilState(depthStates[step][inside].Get(), value);
 
-    Counter* counter = nullptr;
-    if (command.key)
-        for (auto& candidate : counters)
-            if (!candidate.busy)
-            {
-                counter = &candidate;
-                break;
-            }
-    if (counter)
-    {
-        counter->busy = true;
-        counter->key = command.key;
-        counter->generation = command.generation;
-        counter->samples = size.SampleDesc.Count;
-        context->Begin(counter->query.Get());
-    }
+    auto* counter = counters.Begin(context, command.ticket, size.SampleDesc.Count);
     context->Draw(4, 0);
-    if (counter)
-        context->End(counter->query.Get());
+    counters.End(context, counter);
     return true;
 }
 
@@ -288,7 +267,7 @@ void CollectTimes(ID3D11DeviceContext* context)
 {
     for (auto& timer : timers)
     {
-        if (!timer.busy || &timer == openTimer)
+        if (!timer.busy || &timer == openTimers[timer.clock])
             continue;
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock;
         UINT64 begin, end;
@@ -299,32 +278,48 @@ void CollectTimes(ID3D11DeviceContext* context)
         timer.busy = false;
         if (clock.Disjoint)
             continue;
-        gpuMs.fetch_add(float(end - begin) * 1000.f / clock.Frequency);
-        timed++;
+        gpuMs[timer.clock].fetch_add(float(end - begin) * 1000.f / clock.Frequency);
+        timed[timer.clock]++;
     }
 }
 
-void CollectCounts(ID3D11DeviceContext* context)
+void CloseTimer(ID3D11DeviceContext* context, int clock)
 {
-    for (auto& counter : counters)
-    {
-        UINT64 passed;
-        if (!counter.busy || context->GetData(counter.query.Get(), &passed, sizeof passed, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
-            continue;
-        counter.busy = false;
-        std::lock_guard lock(countsLock);
-        if (counter.generation == generation && counts.size() < 4096) // nobody takes them
-            counts.push_back({counter.key, int(passed / counter.samples)});
-    }
-}
-
-void CloseTimer(ID3D11DeviceContext* context)
-{
-    if (!openTimer)
+    auto& timer = openTimers[clock];
+    if (!timer)
         return;
-    context->End(openTimer->end.Get());
-    context->End(openTimer->disjoint.Get());
-    openTimer = nullptr;
+    context->End(timer->end.Get());
+    context->End(timer->disjoint.Get());
+    timer = nullptr;
+}
+
+void OpenTimer(ID3D11DeviceContext* context, int clock)
+{
+    CloseTimer(context, clock);
+    CollectTimes(context);
+    for (auto& timer : timers)
+    {
+        if (timer.busy)
+            continue;
+        timer.busy = true;
+        timer.clock = clock;
+        openTimers[clock] = &timer;
+        context->Begin(timer.disjoint.Get());
+        context->End(timer.begin.Get());
+        break;
+    }
+}
+
+// Only a tool like RenderDoc sees these. name -1: the end of the last one that is still open.
+void Name(ID3D11DeviceContext* context, int name)
+{
+    ComPtr<ID3DUserDefinedAnnotation> annotation;
+    if (FAILED(context->QueryInterface(IID_PPV_ARGS(&annotation))))
+        return;
+    if (name < 0)
+        annotation->EndEvent();
+    else
+        annotation->BeginEvent(names[name].c_str());
 }
 
 void __stdcall OnMirrorEvent(int id)
@@ -333,31 +328,28 @@ void __stdcall OnMirrorEvent(int id)
         return;
     ComPtr<ID3D11DeviceContext> context;
     device->GetImmediateContext(&context);
-    if (id == BeginTimeEvent)
+    if (id >= BeginTimeEvent && id < BeginTimeEvent + 2 * ClockCount)
     {
-        CloseTimer(context.Get());
-        CollectTimes(context.Get());
-        CollectCounts(context.Get());
-        for (auto& timer : timers)
+        const int clock = (id - BeginTimeEvent) / 2;
+        if (id % 2)
+            CloseTimer(context.Get(), clock);
+        else
         {
-            if (timer.busy)
-                continue;
-            timer.busy = true;
-            openTimer = &timer;
-            context->Begin(timer.disjoint.Get());
-            context->End(timer.begin.Get());
-            break;
+            OpenTimer(context.Get(), clock);
+            counters.Collect(context.Get());
         }
     }
-    else if (id == EndTimeEvent)
-        CloseTimer(context.Get());
+    else if (id == EndNameEvent)
+        Name(context.Get(), -1);
+    else if (id >= BeginNameEvent && id < BeginNameEvent + nameCount)
+        Name(context.Get(), id - BeginNameEvent);
     else if (id >= 0 && id < RingSize)
         Draw(context.Get(), ring[id]);
 }
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 18; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 19; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.
@@ -386,11 +378,11 @@ EXPORT void MirrorReleaseTint(ID3D11ShaderResourceView* view)
 }
 
 // corners: 4 positions in clip space, in order around the mirror. Returns the event ID to issue.
-// key: 0, or for Mark and Count, to have the visible pixels counted, see MirrorTakeCount.
+// counter: -1, or for Mark and Count, to have the visible pixels counted under that key, see CounterTake.
 // tint: null, or for Restore, with its corners in the same order: (0, 0), (1, 0), (1, 1), (0, 1).
 // rays: from the eye to the corners, and the distance from the eye to the mirror's plane, 4 times. Only used with a
 // reflectivity below 1, for Restore: the share of the light that is reflected straight on.
-EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, INT64 key, ID3D11ShaderResourceView* tint, const float* rays, float reflectivity)
+EXPORT int MirrorDraw(const float* corners, const float* color, int step, int depth, int counter, INT64 key, ID3D11ShaderResourceView* tint, const float* rays, float reflectivity)
 {
     const int index = nextCommand;
     nextCommand = (nextCommand + 1) % RingSize;
@@ -403,8 +395,7 @@ EXPORT int MirrorDraw(const float* corners, const float* color, int step, int de
             corner[2] = 0;
     command.step = step;
     command.depth = depth;
-    command.key = key;
-    command.generation = generation;
+    command.ticket = counters.NewTicket(counter, key);
     command.tint = tint;
     command.values.hasTint = tint != nullptr;
     command.values.reflectivity = rays ? reflectivity : 1;
@@ -413,36 +404,32 @@ EXPORT int MirrorDraw(const float* corners, const float* color, int step, int de
     return index;
 }
 
-// How many pixels of a mirror were visible, a few frames ago. The oldest first. Returns 0 if there is no other.
-EXPORT int MirrorTakeCount(INT64* key, int* pixels)
+// A counter of visible pixels, for one user. Returns -1 if there are too many.
+EXPORT int CounterCreate() { return counters.Create(); }
+
+// How many pixels were visible, a few frames ago. The oldest first. Returns 0 if there is no other.
+EXPORT int CounterTake(int counter, INT64* key, int* pixels) { return counters.Take(counter, key, pixels); }
+
+// The camera is somewhere else now: what was drawn until now is not counted. Other counters keep theirs.
+EXPORT void CounterForget(int counter) { counters.Forget(counter); }
+
+// GPU time of everything between the time events of a clock since the last call, and how many pairs that were.
+EXPORT int MirrorTakeTime(int clock, float* ms)
 {
-    static std::vector<Count> taken;
-    static size_t next;
-    if (next == taken.size())
-    {
-        taken.clear();
-        next = 0;
-        std::lock_guard lock(countsLock);
-        taken.swap(counts);
-    }
-    if (next == taken.size())
+    *ms = 0;
+    if (clock < 0 || clock >= ClockCount)
         return 0;
-    *key = taken[next].key;
-    *pixels = taken[next++].pixels;
-    return 1;
+    *ms = gpuMs[clock].exchange(0);
+    return timed[clock].exchange(0);
 }
 
-// The camera is somewhere else now: what was drawn until now is not counted. After taking all counts.
-EXPORT void MirrorForgetCounts()
+// Returns the event ID that opens a region with this name in RenderDoc, or 0 if there are too many. EndNameEvent closes it.
+EXPORT int MirrorAddName(const wchar_t* name)
 {
-    std::lock_guard lock(countsLock);
-    generation++;
-    counts.clear();
-}
-
-// GPU time of everything between the two time events since the last call, and how many pairs that were.
-EXPORT int MirrorTakeTime(float* ms)
-{
-    *ms = gpuMs.exchange(0);
-    return timed.exchange(0);
+    const int index = nameCount;
+    if (index == MaxNames)
+        return 0;
+    names[index] = name;
+    nameCount = index + 1;
+    return BeginNameEvent + index;
 }

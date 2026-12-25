@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CRC3D_RenderOptimize.Common;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -28,24 +29,21 @@ internal sealed class MirrorNode
 
 /// <summary>
 /// Decides which mirrors of a picture are drawn: all that the main camera sees, and those seen in them. Each costs a
-/// culling and draw calls of its own, so their number is limited, and the largest go first.
+/// culling and draw calls of its own, so the number of those in mirrors is limited, and the largest go first.
 /// </summary>
 internal static class MirrorTree
 {
-    private const float Hold = 0.3f; // seconds
-    public const float KeepShare = 0.8f; // of the minimum size, for a mirror that is drawn already
-    private const int MaxKnown = 1024;
+    private const float KeepShare = 0.8f; // of the minimum size, for a mirror that is drawn already
+    private const int MaxNames = 4096;
 
-    private sealed class Known
-    {
-        public float Counted = float.MinValue, SmallSince = -1;
-        public bool Direct, Drawn;
-        public float Limit => Math.Max(1, MirrorViews.MinPixels) * (Drawn ? KeepShare : 1);
-    }
-
-    private static readonly Dictionary<long, Known> known = [];
+    private static readonly HashSet<long> drawnBefore = [];
+    // Only for debugging: what the keys are, and which mirrors were seen in which.
+    private static readonly Dictionary<long, MirrorNode> named = [];
+    private static readonly HashSet<(int Outer, int Inner)> pairs = [];
     private static readonly List<MirrorNode> waiting = [];
-    private static readonly List<long> old = [];
+
+    /// <summary>What could be seen of the mirrors in mirrors. Those in the main camera's view are chosen before, see MirrorViews.</summary>
+    public static readonly MirrorMemory Memory = new();
 
     /// <summary>The mirrors in the main camera's view.</summary>
     public static readonly List<MirrorNode> Roots = [];
@@ -62,7 +60,7 @@ internal static class MirrorTree
     }
 
     /// <summary>The main camera is somewhere else, so nothing is known about what it sees.</summary>
-    public static void Forget() => known.Clear();
+    public static void Forget() => Memory.Forget();
 
     public static void Build(Camera screen, IEnumerable<Mirror_2DandOculus> mirrors)
     {
@@ -76,8 +74,13 @@ internal static class MirrorTree
         waiting.AddRange(Roots);
         while (waiting.Count > 0)
         {
+            if (budget <= 0)
+            {
+                Skipped += waiting.Count;
+                break;
+            }
             MirrorNode node = TakeNext();
-            node.Drawn = node.Depth <= MirrorViews.MaxDepth && budget > 0 && IsLargeEnough(node, node.Share * pixels);
+            node.Drawn = node.Depth > 1 || node.Share * pixels >= 1;
             if (!node.Drawn)
             {
                 Skipped++;
@@ -88,11 +91,22 @@ internal static class MirrorTree
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
             node.View = MirrorViews.Through(from, node.Mirror, node.Window, node.Outline, node.Corners);
+            // None deeper is ever drawn. When debugging they are counted all the same, to find out which there are.
+            if (node.Depth >= MirrorViews.MaxDepth && !DebugTools.On)
+                continue;
             foreach (MirrorViews.Sighting sighting in MirrorViews.FindInside(node.Mirror, node.View))
             {
                 MirrorNode child = NodeOf(sighting, node);
-                node.Children.Add(child);
-                waiting.Add(child);
+                if (DebugTools.On)
+                    Name(child);
+                bool large = IsLargeEnough(child, child.Share * pixels);
+                // No more of it can be visible than its size, so a small one isn't even counted.
+                if (large || DebugTools.On)
+                    node.Children.Add(child);
+                if (large && child.Depth <= MirrorViews.MaxDepth && !Memory.IsHidden(child.Key, Time.unscaledTime))
+                    waiting.Add(child);
+                else
+                    Skipped++;
             }
         }
     }
@@ -129,35 +143,40 @@ internal static class MirrorTree
 
     // ---- Too small to be drawn ----
 
-    // By its size on the screen at once, and by the pixels that were really visible once they have been too few for a while.
+    private static float LimitOf(long key) => Math.Max(1, MirrorViews.MinPixels) * (drawnBefore.Contains(key) ? KeepShare : 1);
+
+    // By its size on the screen. Memory knows if too few of its pixels were really visible for a while.
     private static bool IsLargeEnough(MirrorNode node, float pixels)
     {
-        if (!known.TryGetValue(node.Key, out Known mirror))
-            known[node.Key] = mirror = new Known { Direct = node.Depth == 1 };
-        float now = Time.unscaledTime;
-        bool hidden = now - mirror.Counted <= Hold && mirror.SmallSince >= 0 && now - mirror.SmallSince > Hold;
-        return mirror.Drawn = pixels >= mirror.Limit && !hidden;
+        bool large = pixels >= LimitOf(node.Key);
+        if (large)
+            drawnBefore.Add(node.Key);
+        else
+            drawnBefore.Remove(node.Key);
+        return large;
     }
 
     /// <summary>How many pixels of a mirror were visible a few frames ago, whether it was drawn or not.</summary>
     public static void SetCount(long key, int pixels)
     {
-        if (!known.TryGetValue(key, out Known mirror))
-            return;
-        float now = Time.unscaledTime;
-        if (now - mirror.Counted > Hold)
-            mirror.SmallSince = -1;
-        mirror.Counted = now;
-        // One that is chosen although nothing of it is visible may be about to come into view, see MirrorViews.Choose.
-        bool small = pixels < mirror.Limit && !(mirror.Direct && pixels == 0);
-        mirror.SmallSince = !small ? -1 : mirror.SmallSince < 0 ? now : mirror.SmallSince;
-        if (known.Count <= MaxKnown)
-            return;
-        foreach (KeyValuePair<long, Known> other in known)
-            if (now - other.Value.Counted > Hold)
-                old.Add(other.Key);
-        foreach (long other in old)
-            known.Remove(other);
-        old.Clear();
+        Memory.SetCount(key, pixels >= LimitOf(key), Time.unscaledTime);
+        if (DebugTools.On && pixels > 0 && named.TryGetValue(key, out MirrorNode node) && node.Mirror != null && node.Parent.Mirror != null
+            && pairs.Add((node.Parent.Mirror.GetInstanceID(), node.Mirror.GetInstanceID())))
+            Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Parent.Mirror.name}' at {node.Parent.Mirror.transform.position}, {pixels} pixels, {node.Depth} deep");
+    }
+
+    /// <summary>Once per frame, after all counts.</summary>
+    public static void Trim()
+    {
+        Memory.Trim(Time.unscaledTime);
+        if (drawnBefore.Count > MaxNames)
+            drawnBefore.Clear();
+    }
+
+    private static void Name(MirrorNode node)
+    {
+        if (named.Count > MaxNames)
+            named.Clear();
+        named[node.Key] = new MirrorNode { Mirror = node.Mirror, Depth = node.Depth, Parent = new MirrorNode { Mirror = node.Parent.Mirror } };
     }
 }

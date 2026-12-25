@@ -27,7 +27,7 @@ static ComPtr<ID3DBlob> Compile(const std::string& source, const char* target)
 // Mirrors in mirrors, drawn in the order of StencilMirror.cs. Every view is also drawn alone, and what the image should
 // be is put together from those, sample by sample.
 using EventFunction = void(__stdcall*)(int);
-using DrawFunction = int (*)(const float*, const float*, int, int, long long, void*, const float*, float);
+using DrawFunction = int (*)(const float*, const float*, int, int, int, long long, void*, const float*, float);
 struct Quad { float p[4][4]; uint32_t color; };
 struct View { int depth = 0; uint32_t sky = 0; bool black = false; Quad mirror{}; int area[4]{}; std::vector<Quad> objects, late; std::vector<int> children; };
 
@@ -68,7 +68,7 @@ struct NestedTest
     {
         float clip[4][4], k[4]; Unpack(color, k); k[3] = color != 0;
         for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int j = 0; j < 4; j++) clip[i][row] += M[row * 4 + j] * q.p[i][j]; }
-        float rays[4][4]; Rays(q.p, rays); event(draw(clip[0], k, step, depth, 0, nullptr, rays[0], step == Restore ? reflectivity : 1));
+        float rays[4][4]; Rays(q.p, rays); event(draw(clip[0], k, step, depth, -1, 0, nullptr, rays[0], step == Restore ? reflectivity : 1));
     }
     // No stencil test and the same depth in all views, like Unity's. Only pushed back.
     void DrawSky(const View& view)
@@ -218,8 +218,10 @@ int main(int count_, char**)
     auto makeTint = (ID3D11ShaderResourceView * (*)(ID3D11Resource*)) GetProcAddress(lib, "MirrorCreateTint");
     auto freeTint = (void (*)(ID3D11ShaderResourceView*))GetProcAddress(lib, "MirrorReleaseTint");
     auto error = (int (*)())GetProcAddress(lib, "MirrorTakeError");
-    auto time = (int (*)(float*))GetProcAddress(lib, "MirrorTakeTime");
-    auto takeCount = (int (*)(long long*, int*))GetProcAddress(lib, "MirrorTakeCount");
+    auto time = (int (*)(int, float*))GetProcAddress(lib, "MirrorTakeTime");
+    auto takeCount = (int (*)(int, long long*, int*))GetProcAddress(lib, "CounterTake");
+    auto newCounter = (int (*)())GetProcAddress(lib, "CounterCreate"); const int counter = newCounter(), second = newCounter(); Expect(counter == 0 && second == 1, "counter handles");
+    auto addName = (int (*)(const wchar_t*))GetProcAddress(lib, "MirrorAddName");
     enum { Mark, Clear, Restore, Paint, Count };
     std::map<long long, long> expected, extra;
     ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx;
@@ -287,7 +289,7 @@ int main(int count_, char**)
         ctx->CopyResource(color0.Get(), color.Get()); ctx->CopyResource(depth0.Get(), depth.Get());
         ctx->ClearRenderTargetView(rtv.Get(), black); ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0, base); scene(false);
 
-        auto step = [&](const float (*q)[4], int s, const float* c, int d = 1, void* view = nullptr, long long key = 0) { float clip[4][4], rays[4][4]; Rays(q, rays); for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int k = 0; k < 4; k++) clip[i][row] += M[row * 4 + k] * q[i][k]; } event(draw(clip[0], c, s, d, key, view, rays[0], s == Restore ? reflectivity : 1)); };
+        auto step = [&](const float (*q)[4], int s, const float* c, int d = 1, void* view = nullptr, long long key = 0) { float clip[4][4], rays[4][4]; Rays(q, rays); for (int i = 0; i < 4; i++) for (int row = 0; row < 4; row++) { clip[i][row] = 0; for (int k = 0; k < 4; k++) clip[i][row] += M[row * 4 + k] * q[i][k]; } event(draw(clip[0], c, s, d, key ? counter : -1, key, view, rays[0], s == Restore ? reflectivity : 1)); };
         const float fill[4] = {1, 1, 0, 1}, blue[4] = {0, 0, 1, 1};
         event(10000);
         step(mirror, Count, fill, 0, nullptr, 1000 + run); step(mirror, Mark, black, 1, nullptr, run + 1); step(mirror, Clear, fill);
@@ -355,23 +357,37 @@ int main(int count_, char**)
     // Whoever else measures time, such as a profiler, overlaps.
     CD3D11_QUERY_DESC outerDesc(D3D11_QUERY_TIMESTAMP_DISJOINT); ComPtr<ID3D11Query> outer; dev->CreateQuery(&outerDesc, &outer);
     float ms = 0, total = 0; int count = 0; const auto start = std::chrono::steady_clock::now(); ctx->Flush();
-    while (count == 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) { ctx->Begin(outer.Get()); event(10000); ctx->End(outer.Get()); event(10001); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); count += time(&ms); total += ms; }
+    while (count == 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) { ctx->Begin(outer.Get()); event(10000); ctx->End(outer.Get()); event(10001); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); count += time(0, &ms); total += ms; }
     printf("timer: %d pairs, %.3f ms each\n", count, count ? total / count : 0.f); Expect(count > 0 && total >= 0 && total / count < 100, "timer");
+    // The main camera's clock runs around that of the mirrors. Names are only seen by RenderDoc, here they must do no harm.
+    {
+        time(1, &ms); time(0, &ms); int outerCount = 0, innerCount = 0; float outerMs = 0, innerMs = 0; const int name = addName(L"Test region"); Expect(name >= 20000, "name");
+        CD3D11_TEXTURE2D_DESC big(DXGI_FORMAT_R16G16B16A16_FLOAT, 4096, 4096, 1, 1, D3D11_BIND_RENDER_TARGET); ComPtr<ID3D11Texture2D> work, copy; dev->CreateTexture2D(&big, nullptr, &work); dev->CreateTexture2D(&big, nullptr, &copy);
+        const auto from = std::chrono::steady_clock::now();
+        while ((outerCount < 5 || innerCount < 5) && std::chrono::steady_clock::now() - from < std::chrono::seconds(5))
+        {
+            event(10002); event(name); ctx->CopyResource(copy.Get(), work.Get()); event(10000); ctx->CopyResource(work.Get(), copy.Get()); event(10001); ctx->CopyResource(copy.Get(), work.Get()); event(19999); event(10003); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            outerCount += time(1, &ms); outerMs += ms; innerCount += time(0, &ms); innerMs += ms;
+        }
+        printf("two clocks: %d outer, %.3f ms each, %d inner, %.3f ms each\n", outerCount, outerMs / std::max(1, outerCount), innerCount, innerMs / std::max(1, innerCount));
+        Expect(outerCount >= 5 && innerCount >= 5 && outerMs / outerCount > innerMs / innerCount && innerMs > 0 && error() == 0, "two clocks");
+    }
     long long key; int pixels, counted = 0, off = 0;
-    while (takeCount(&key, &pixels)) { counted++; const long least = expected[key], most = least + extra[key]; off += pixels < least - least / 1000 - 2 || pixels > most + most / 1000 + 2; }
-    // The same draw twice, once before the counts are forgotten and once after. Only the second may arrive.
-    auto forget = (void (*)())GetProcAddress(lib, "MirrorForgetCounts"); int before = 0, after = 0;
+    while (takeCount(counter, &key, &pixels)) { counted++; const long least = expected[key], most = least + extra[key]; off += pixels < least - least / 1000 - 2 || pixels > most + most / 1000 + 2; }
+    // The same draw twice, once before the counts are forgotten and once after. Only the second may arrive. Another
+    // counter with the same key keeps its own.
+    auto forget = (void (*)(int))GetProcAddress(lib, "CounterForget"); int before = 0, after = 0, others = 0, mixed = 0;
     {
         CD3D11_TEXTURE2D_DESC dt(DXGI_FORMAT_R32G8X24_TYPELESS, 64, 64, 1, 1, D3D11_BIND_DEPTH_STENCIL); ComPtr<ID3D11Texture2D> depth; dev->CreateTexture2D(&dt, nullptr, &depth);
         CD3D11_DEPTH_STENCIL_VIEW_DESC dv(D3D11_DSV_DIMENSION_TEXTURE2D, DXGI_FORMAT_D32_FLOAT_S8X24_UINT); ComPtr<ID3D11DepthStencilView> view; dev->CreateDepthStencilView(depth.Get(), &dv, &view);
         ctx->ClearDepthStencilView(view.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0, 0); ctx->OMSetRenderTargets(0, nullptr, view.Get());
         const float all[4][4] = {{-1, -1, .5f, 1}, {1, -1, .5f, 1}, {1, 1, .5f, 1}, {-1, 1, .5f, 1}}, none[4]{};
-        auto countAll = [&](long long k) { event(draw(all[0], none, Count, 0, k, nullptr, nullptr, 1)); };
-        countAll(5001); forget(); countAll(5002); ctx->Flush(); const auto from = std::chrono::steady_clock::now();
-        while (!after && std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) { event(10000); event(10001); ctx->Flush(); while (takeCount(&key, &pixels)) { before += key == 5001; after += key == 5002 && pixels == 64 * 64; } }
+        auto countAll = [&](int c, long long k) { event(draw(all[0], none, Count, 0, c, k, nullptr, nullptr, 1)); };
+        countAll(counter, 5001); countAll(second, 5001); forget(counter); countAll(counter, 5002); countAll(second, 5003); countAll(99, 5004); ctx->Flush(); const auto from = std::chrono::steady_clock::now();
+        while ((!after || others < 2) && std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) { event(10000); event(10001); ctx->Flush(); while (takeCount(counter, &key, &pixels)) { before += key == 5001; after += key == 5002 && pixels == 64 * 64; mixed += key != 5002; } while (takeCount(second, &key, &pixels)) { const bool own = (key == 5001 || key == 5003) && pixels == 64 * 64; others += own; mixed += !own; } }
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
     }
-    printf("forgotten counts: %d arrived, new ones: %d\n", before, after); Expect(!before && after == 1, "forget");
+    printf("forgotten counts: %d arrived, new ones: %d, of another counter: %d, mixed up: %d\n", before, after, others, mixed); Expect(!before && after == 1 && others == 2 && !mixed && !takeCount(99, &key, &pixels), "forget");
     printf("counts: %d mirrors, wrong %d\n", counted, off); Expect(counted == (int)expected.size() && !off, "counts");
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures); return failures != 0;
 }

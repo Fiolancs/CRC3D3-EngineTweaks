@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using BepInEx.Logging;
 using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Frames;
 using CRC3D_RenderOptimize.Mirrors;
 using HarmonyLib;
 
@@ -14,17 +15,26 @@ internal static class Mods
 
     /// <summary>
     /// The kill switch. Off means that no method of the game is patched, nothing of ours renders, and everything we
-    /// changed is put back. Only the hotkeys, the window and the log line stay. Not saved: the game always starts with it on.
+    /// changed is put back. Only the hotkeys, the window, the log line and DebugTools stay. Not saved: the game always starts with it on.
     /// </summary>
     public static bool On = true;
 
-    public static Feature Mirrors { get; private set; }
+    private static Settings settings;
 
-    public static void Configure(Settings settings, string id, string pluginFolder, ManualLogSource logger)
+    public static Feature Mirrors { get; private set; }
+    private static Feature frameRate;
+
+    public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
     {
+        settings = newSettings;
         folder = pluginFolder;
         Feature.Configure(id, logger);
+        if (settings.Debug.Value)
+            DebugTools.Install(id, folder);
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
+        FrameRate.Configure(value => settings.UncappedFrameRate.Value = value);
+        // Always, because the row in the game's settings is needed to turn it on.
+        frameRate = new Feature("Frame rate", () => true, FrameRate.Install, FrameRate.Uninstall);
     }
 
     /// <summary>
@@ -33,11 +43,17 @@ internal static class Mods
     /// </summary>
     public static bool Update()
     {
-        if (!Mirrors.Update(On))
+        DebugTools.DepthPriming = On && settings.DepthPriming.Value;
+        bool switched = frameRate.Update(On) | Mirrors.Update(On);
+        DebugTools.StockMirrors = !Mirrors.On;
+        DebugTools.Collect();
+        if (!switched)
             return false;
+        GpuTimer.Mirrors.TakeTotal();
+        DebugTools.Reset();
         Cameras.TakeFrames();
         MirrorViews.ResetCounts();
-        if (!Mirrors.On)
+        if (!On)
             CheckPatches();
         return true;
     }

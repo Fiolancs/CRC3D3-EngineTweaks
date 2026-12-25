@@ -7,18 +7,26 @@ using UnityEngine.Rendering;
 
 namespace CRC3D_RenderOptimize.Common;
 
-/// <summary>The DLL that draws the mirror masks with Direct3D. See native/.</summary>
+/// <summary>The DLL that draws the mirror masks, counts pixels and measures time with Direct3D. See native/.</summary>
 internal static class Native
 {
     private const string FileName = "CRC3D_Mirrors.dll";
-    private const int Version = 18;
+    private const int Version = 19;
     private static IntPtr library;
+    private static CreateFunction create;
+    private static bool created;
+
+    /// <summary>For CommandBuffer.IssuePluginEvent.</summary>
+    public static IntPtr RenderEvent { get; private set; }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate IntPtr GetPointerFunction();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int GetIntFunction();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int CreateFunction(IntPtr texture);
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
@@ -44,7 +52,13 @@ internal static class Native
         if (version == IntPtr.Zero || Marshal.GetDelegateForFunctionPointer<GetIntFunction>(version)() != Version)
             throw new InvalidOperationException($"{FileName} is from another version, copy both files");
         library = opened;
+        create = Load<CreateFunction>("MirrorCreate");
+        RenderEvent = Load<GetPointerFunction>("MirrorGetRenderEvent")();
     }
+
+    /// <summary>What the DLL needs of Direct3D. Until this returns true, its events do nothing.</summary>
+    public static bool CreateObjects() =>
+        created || (create != null && (created = create(Texture2D.blackTexture.GetNativeTexturePtr()) != 0));
 
     public static T Load<T>(string name) where T : Delegate
     {

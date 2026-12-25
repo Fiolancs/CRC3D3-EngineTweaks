@@ -52,6 +52,9 @@ internal static class DecalTextures
     {
         if (!HasDecals(renderer))
             return;
+        // Now, so that ShowDecals can't fail when they are hidden already.
+        decalPass ??= Require(AccessTools.Field(feature.GetType(), "m_DBufferRenderPass"), "DecalRendererFeature.m_DBufferRenderPass");
+        decalTextures ??= Require(AccessTools.Property(decalPass.FieldType, "dBufferColorHandles"), "DBufferRenderPass.dBufferColorHandles");
         Ensure(width, height);
         commands.SetGlobalTexture(DBuffer0, albedoAndMask);
         commands.SetGlobalTexture(DBuffer1, normal);
@@ -62,8 +65,6 @@ internal static class DecalTextures
     {
         if (!HasDecals(renderer))
             return;
-        decalPass ??= Require(AccessTools.Field(feature.GetType(), "m_DBufferRenderPass"), "DecalRendererFeature.m_DBufferRenderPass");
-        decalTextures ??= Require(AccessTools.Property(decalPass.FieldType, "dBufferColorHandles"), "DBufferRenderPass.dBufferColorHandles");
         if (decalPass.GetValue(feature) is not { } pass)
             return;
         foreach (RTHandle texture in (RTHandle[])decalTextures.GetValue(pass))

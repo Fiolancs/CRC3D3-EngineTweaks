@@ -1,5 +1,4 @@
 using System;
-using CRC3D_RenderOptimize.Common;
 using UnityEngine;
 
 namespace CRC3D_RenderOptimize.Mirrors;
@@ -12,7 +11,6 @@ internal struct MirrorView
     public Vector4 Window; // min x, min y, max x, max y in normalized device coordinates (-1..1)
     public Vector4[] Outline; // the lines around that part as planes over clip space, facing inwards. Null: only the window
     public Vector4 Plane;  // of the mirror looked through; only its front side can be seen
-    public Vector4[] Cone; // from the eye through the mirror's edges. The window is only the rectangle around it.
     public float MaxDistance; // along the view direction, 0: no limit
 
     public static readonly Vector4 FullWindow = new(-1, -1, 1, 1);
@@ -23,7 +21,8 @@ internal static class MirrorMath
 {
     // Added around the window, for filtering and distortion in the mirror's shader.
     private const float WindowMargin = 0.02f;
-    private const float ConeMargin = 0.05f; // of the mirror's size
+    /// <summary>As many as Unity's culling takes.</summary>
+    public const int MaxPlanes = 10;
 
     public static Matrix4x4 Reflection(Vector4 plane)
     {
@@ -47,43 +46,8 @@ internal static class MirrorMath
     public static float LimitOffset(float offset, Vector3 normal, Vector3 surface, Vector3 eye) =>
         Math.Min(offset, 0.5f * Math.Max(0, Vector3.Dot(normal, eye - surface)));
 
-    /// <summary>
-    /// The planes from the eye through the edges of a mirror, facing inwards. Seen from the side a mirror is a
-    /// narrow slanted shape, much smaller than the rectangle around it.
-    /// </summary>
-    public static Vector4[] Cone(Vector3 eye, Vector3[] corners)
-    {
-        Vector3 center = Vector3.zero;
-        foreach (Vector3 corner in corners)
-            center += corner / corners.Length;
-        Vector4[] planes = new Vector4[corners.Length];
-        for (int i = 0; i < corners.Length; i++)
-        {
-            Vector3 a = corners[i], b = corners[(i + 1) % corners.Length];
-            a += (a - center) * ConeMargin;
-            b += (b - center) * ConeMargin;
-            Vector3 normal = Vector3.Cross(a - eye, b - eye);
-            float length = (float)Math.Sqrt(normal.sqrMagnitude);
-            float side = Vector3.Dot(normal, center - eye);
-            // An eye in the plane of the mirror gives no direction: no limit then.
-            planes[i] = length < 1e-6f || Math.Abs(side) < 1e-5f * length ? new Vector4(0, 0, 0, 1)
-                : PlaneAt(normal * (Math.Sign(side) / length), eye);
-        }
-        return planes;
-    }
-
-    // A reflection is its own inverse, so planes go through its transpose.
-    private static Vector4 Reflect(in Matrix4x4 reflection, Vector4 plane)
-    {
-        Vector4 result = default;
-        for (int column = 0; column < 4; column++)
-            for (int row = 0; row < 4; row++)
-                result[column] += reflection[row, column] * plane[row];
-        return result;
-    }
-
-    /// <summary>The view through a mirror that covers the given window, outline and cone of the viewer.</summary>
-    public static MirrorView Through(in MirrorView viewer, Vector4 plane, Vector4 window, Vector4[] outline, Vector4[] cone, float maxDistance)
+    /// <summary>The view through a mirror that covers the given window and outline of the viewer.</summary>
+    public static MirrorView Through(in MirrorView viewer, Vector4 plane, Vector4 window, Vector4[] outline, float maxDistance)
     {
         Matrix4x4 reflection = Reflection(plane);
         return new MirrorView
@@ -94,7 +58,6 @@ internal static class MirrorMath
             Window = window,
             Outline = outline,
             Plane = plane,
-            Cone = Array.ConvertAll(cone, side => Reflect(reflection, side)),
             MaxDistance = maxDistance,
         };
     }
@@ -189,23 +152,38 @@ internal static class MirrorMath
         return crop * view.Projection * view.View;
     }
 
-    /// <summary>The planes of the cropped frustum, the mirror, its edges and the distance limit, facing inwards.</summary>
-    public static Vector4[] Planes(in MirrorView view)
+    /// <summary>
+    /// The planes around what can be seen through a mirror, facing inwards and normalized: four sides, the mirror, the
+    /// far plane, and more sides if there are any. The sides go through the visible edges, because the window is only the
+    /// rectangle around them. If there are too many edges, the sides are those of the window. Returns how many there are.
+    /// </summary>
+    public static int CullingPlanes(in MirrorView view, Span<Vector4> planes)
     {
-        Vector4 backwards = view.View.GetRow(2);
-        backwards.w += view.MaxDistance;
-        Vector4 limit = view.MaxDistance > 0 ? backwards : new Vector4(0, 0, 0, 1);
-        return [.. ViewMath.FrustumPlanes(Cropped(view)), view.Plane, limit, .. view.Cone];
+        const int near = 4, far = 5;
+        Matrix4x4 matrix = view.Projection * view.View;
+        Vector4 x = matrix.GetRow(0), y = matrix.GetRow(1), z = matrix.GetRow(2), w = matrix.GetRow(3);
+        // The first four stay if there are fewer edges, for example of a triangle.
+        planes[0] = Normalized(x - w * (view.Window.x - WindowMargin));
+        planes[1] = Normalized(w * (view.Window.z + WindowMargin) - x);
+        planes[2] = Normalized(y - w * (view.Window.y - WindowMargin));
+        planes[3] = Normalized(w * (view.Window.w + WindowMargin) - y);
+        planes[near] = Normalized(view.Plane);
+        planes[far] = Normalized(w - z);
+        int count = far + 1;
+        if (view.Outline == null || view.Outline.Length > MaxPlanes - 2)
+            return count;
+        int side = 0;
+        foreach (Vector4 edge in view.Outline)
+        {
+            // Two corners in the same place, see Project.
+            if (edge.x == 0 && edge.y == 0)
+                continue;
+            planes[side < near ? side : count++] = Normalized(x * edge.x + y * edge.y + w * (edge.w + WindowMargin));
+            side++;
+        }
+        return count;
     }
 
-    /// <summary>
-    /// How far the farthest corner of the view is from the eye, when nothing deeper than its limit is drawn.
-    /// </summary>
-    public static float Reach(in MirrorView view)
-    {
-        Matrix4x4 p = view.Projection;
-        float x = Math.Max(Math.Abs(view.Window.x - WindowMargin + p.m02), Math.Abs(view.Window.z + WindowMargin + p.m02)) / Math.Abs(p.m00);
-        float y = Math.Max(Math.Abs(view.Window.y - WindowMargin + p.m12), Math.Abs(view.Window.w + WindowMargin + p.m12)) / Math.Abs(p.m11);
-        return view.MaxDistance * (float)Math.Sqrt(1 + x * x + y * y);
-    }
+    private static Vector4 Normalized(Vector4 plane) =>
+        plane / (float)Math.Sqrt(plane.x * plane.x + plane.y * plane.y + plane.z * plane.z);
 }
