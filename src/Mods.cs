@@ -37,9 +37,7 @@ internal static class Mods
                 Profile.Install(id);
         }
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
-        FrameRate.Configure(value => settings.UncappedFrameRate.Value = value);
-        // Always, because the row in the game's settings is needed to turn it on.
-        frameRate = new Feature("Frame rate", () => true, FrameRate.Install, FrameRate.Uninstall);
+        frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
     }
 
     /// <summary>

@@ -1,5 +1,4 @@
 using BepInEx.Configuration;
-using CRC3D_RenderOptimize.Frames;
 using CRC3D_RenderOptimize.Mirrors;
 using UnityEngine;
 
@@ -16,7 +15,7 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", new KeyboardShortcut(KeyCode.F10),
         "Turns everything off, as if this plugin was not installed, and on again.");
     public readonly ConfigEntry<bool> UncappedFrameRate = config.Bind("General", "UncappedFrameRate", true,
-        "Lifts the game's limit of 60 frames per second. No effect with vertical sync on. Also in the game's graphics settings.");
+        "Lifts the game's limit of 60 frames per second. No effect with vertical sync on.");
 
     public readonly ConfigEntry<Recursion> MirrorRecursion = config.Bind("Mirrors", "Recursion", Recursion.Auto,
         "Mirrors in mirrors. Auto: only if the game's mirror quality is High. Without, they look switched off.");
@@ -57,7 +56,6 @@ internal sealed class Settings(ConfigFile config)
 
     public void Apply()
     {
-        FrameRate.SetUncapped(UncappedFrameRate.Value);
         MirrorViews.Recursion = MirrorRecursion.Value;
         MirrorViews.DepthLimit = MirrorDepth.Value;
         MirrorViews.HideDelay = HideDelay.Value;
