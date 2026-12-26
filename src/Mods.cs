@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BepInEx.Logging;
+using CRC3D_RenderOptimize.Bodies;
 using CRC3D_RenderOptimize.Common;
 using CRC3D_RenderOptimize.Frames;
 using CRC3D_RenderOptimize.Mirrors;
@@ -23,7 +24,7 @@ internal static class Mods
     private static Settings settings;
 
     public static Feature Mirrors { get; private set; }
-    private static Feature frameRate;
+    private static Feature frameRate, hiddenBodies;
 
     public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
     {
@@ -38,6 +39,7 @@ internal static class Mods
         }
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
         frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
+        hiddenBodies = new Feature("Skip hidden bodies", () => settings.SkipHiddenBodies.Value, HiddenBodies.Install, HiddenBodies.Uninstall);
     }
 
     /// <summary>
@@ -47,7 +49,7 @@ internal static class Mods
     public static bool Update()
     {
         DebugTools.DepthPriming = On && settings.DepthPriming.Value;
-        bool switched = frameRate.Update(On) | Mirrors.Update(On);
+        bool switched = frameRate.Update(On) | hiddenBodies.Update(On) | Mirrors.Update(On);
         DebugTools.StockMirrors = !Mirrors.On;
         DebugTools.Collect();
         if (!switched)
@@ -56,6 +58,7 @@ internal static class Mods
         DebugTools.Reset();
         Cameras.TakeFrames();
         MirrorViews.ResetCounts();
+        HiddenBodies.Reset();
         if (!On)
             CheckPatches();
         return true;
@@ -93,6 +96,7 @@ internal static class Mods
     public static string DescribeAndReset()
     {
         int frames = Math.Max(1, Cameras.TakeFrames());
-        return Mirrors.Works ? $"mirrors: {MirrorViews.DescribeAndReset(frames)}" : "mirrors: the game's";
+        return (Mirrors.Works ? $"mirrors: {MirrorViews.DescribeAndReset(frames)}" : "mirrors: the game's")
+            + (hiddenBodies.Works ? $" | bodies: {HiddenBodies.DescribeAndReset()}" : " | bodies: the game's");
     }
 }

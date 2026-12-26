@@ -308,7 +308,10 @@ internal static unsafe class StencilMirror
         {
             if (MirrorTree.Roots.Count == 0 && InView.Count == 0)
                 return;
-            DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "Unity.Submit, before the mirrors");
+            // Without a view there is no time of ours to tell apart.
+            bool drawsViews = MirrorTree.Drawn.Count > 0;
+            if (drawsViews)
+                DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "Unity.Submit, before the mirrors");
             cpu.Start();
             CommandBuffer commands = CommandBufferPool.Get("Mirrors");
             try
@@ -331,7 +334,8 @@ internal static unsafe class StencilMirror
             Flush(context, commands);
             CommandBufferPool.Release(commands);
             cpu.Stop();
-            DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "RenderOptimize.Mirrors.UnitySubmit");
+            if (drawsViews)
+                DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "RenderOptimize.Mirrors.UnitySubmit");
             // If the main camera renders again, its mirrors are chosen again.
             MirrorTree.Clear();
             InView.Clear();

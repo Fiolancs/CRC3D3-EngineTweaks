@@ -8,21 +8,18 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-using UnityEngine.Rendering.Universal.Internal;
 
 namespace CRC3D_RenderOptimize.Profiling;
 
 /// <summary>
-/// Where the time of a frame goes, on the CPU and the GPU, and what is in the scene. Goes into the log, and into Tracy
+/// Where the time of a frame goes, on the CPU and the GPU. Goes into the log, and into Tracy
 /// if that plugin is there. Changes nothing that the game does, and stays while the modifications are off, so that
 /// the stock game is measured the same way. Decided once, when the game starts.
 /// </summary>
 internal static class Profile
 {
     private const double Smallest = 0.02; // ms a frame, less is left out
-    private const int MostRegions = 25, MostSteps = 15, MostScripts = 20, MostCalls = 40, MostParts = 15;
-
-    private static float nextScene;
+    private const int MostRegions = 25, MostSteps = 15, MostScripts = 20, MostParts = 15;
 
     public static bool On { get; private set; }
 
@@ -33,7 +30,7 @@ internal static class Profile
             // Not our plugin's ID, because these patches stay when all modifications are off.
             Harmony harmony = new($"debug.{id}.profile");
             ScriptTimes.Install(harmony);
-            SceneCounts.Install(harmony);
+            RoomChanges.Install(harmony);
             harmony.Patch(AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "RenderSingleCamera",
                 [typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()]) ?? throw new MissingMethodException("RenderSingleCamera"),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforeCamera)), transpiler: new HarmonyMethod(typeof(Profile), nameof(ReplaceCalls)));
@@ -44,10 +41,6 @@ internal static class Profile
             harmony.Patch(AccessTools.DeclaredMethod(typeof(RenderPipelineManager), "BeginContextRendering")
                 ?? throw new MissingMethodException("RenderPipelineManager", "BeginContextRendering"),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforeHandlers)), finalizer: new HarmonyMethod(typeof(Profile), nameof(AfterPart)));
-            // One of those handlers. It waits for other threads.
-            ScriptTimes.Measure(AccessTools.DeclaredMethod(typeof(FaceMorphPending), nameof(FaceMorphPending.CompleteAll)) ?? throw new MissingMethodException("FaceMorphPending", "CompleteAll"), CpuTimes.Kind.Part);
-            foreach (Type pass in new[] { typeof(MainLightShadowCasterPass), typeof(AdditionalLightsShadowCasterPass) })
-                ScriptTimes.Measure(AccessTools.DeclaredMethod(pass, "Setup", [typeof(RenderingData).MakeByRefType()]) ?? throw new MissingMethodException(pass.Name, "Setup"), CpuTimes.Kind.Part);
             EngineCounters.Install();
             CpuTimes.Start();
             On = true;
@@ -116,31 +109,20 @@ internal static class Profile
     {
         if (!On)
             return;
-        ScriptTimes.Work();
         EngineCounters.Collect();
     }
 
-    /// <summary>
-    /// All that was measured since the last Reset. Returns whether everything in the scene was counted too: that takes so
-    /// long that this frame should not be measured.
-    /// </summary>
-    public static bool WriteLog(int frames, float sceneInterval)
+    /// <summary>All that was measured since the last Reset.</summary>
+    public static void WriteLog(int frames)
     {
         if (!On)
-            return false;
+            return;
         Write("engine, average frame", EngineCounters.Describe());
         // Without it no 0 ms, which would look like a result.
         if (DebugTools.On)
             WriteGpu(frames);
         WriteCpu(frames);
-        ScriptTimes.OpenSlow(frames);
-        Write(null, SceneCounts.TakeRoomChanges());
-        if (sceneInterval <= 0 || Time.unscaledTime < nextScene)
-            return false;
-        nextScene = Time.unscaledTime + sceneInterval;
-        foreach (string line in SceneCounts.Take())
-            Write("scene", line);
-        return true;
+        Write("rooms", RoomChanges.Take());
     }
 
     /// <summary>What is measured from now on is about another state, or other frames.</summary>
@@ -160,9 +142,11 @@ internal static class Profile
         // Regions are inside a camera, and cameras are not inside each other.
         ILookup<bool, (string Name, double Ms, int Count)> byCamera = regions.Select(region => (region.Name, (double)region.Ms, region.Count))
             .OrderByDescending(region => region.Item2).ToLookup(region => region.Name.StartsWith(DebugTools.CameraName, StringComparison.Ordinal));
-        Write("GPU, cameras", $"{byCamera[true].Sum(camera => camera.Ms) / frames:0.00} ms/frame{(lost > 0 ? $", {lost} of {frames} frames could not be measured" : "")}: {Table(byCamera[true], frames, MostRegions)}");
+        // The time of the main camera is in the line with the frame rate.
+        if (byCamera[true].Count() > 1)
+            Write("GPU, cameras", Table(byCamera[true], frames, MostRegions));
         ILookup<bool, (string Name, double Ms, int Count)> byOwner = byCamera[false].ToLookup(region => IsOurs(region.Name));
-        Write("GPU, parts of them", Table(byOwner[false], frames, MostRegions));
+        Write($"GPU, parts of the cameras{(lost > 0 ? $", {lost} of {frames} frames could not be measured" : "")}", Table(byOwner[false], frames, MostRegions));
         Write("GPU, RenderOptimize", Table(byOwner[true], frames, MostRegions));
     }
 
@@ -174,8 +158,7 @@ internal static class Profile
         ILookup<bool, (string Name, double Ms, int Calls)> parts = CpuTimes.Of(CpuTimes.Kind.Part).ToLookup(part => IsOurs(part.Name));
         Write("CPU, rendering", Table(parts[false], frames, MostParts));
         Write("CPU, RenderOptimize", Table(parts[true], frames, MostParts));
-        Write($"CPU, scripts{(ScriptTimes.Waiting > 0 ? $", {ScriptTimes.Waiting} not measured yet" : "")}", Table(CpuTimes.Of(CpuTimes.Kind.Script), frames, MostScripts));
-        Write("CPU, inside slow scripts", Table(CpuTimes.Of(CpuTimes.Kind.Call), frames, MostCalls));
+        Write("CPU, scripts", Table(CpuTimes.Of(CpuTimes.Kind.Script), frames, MostScripts));
     }
 
     private static bool IsOurs(string name) => name.StartsWith(DebugTools.Ours, StringComparison.Ordinal);
@@ -187,6 +170,6 @@ internal static class Profile
     private static void Write(string title, string text)
     {
         if (!string.IsNullOrEmpty(text))
-            Feature.Log.LogInfo($"Profile: {(title != null ? $"{title}: " : "")}{text}");
+            Feature.Log.LogInfo($"Profile: {title}: {text}");
     }
 }

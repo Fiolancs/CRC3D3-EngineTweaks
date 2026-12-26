@@ -22,7 +22,7 @@ internal static class EngineCounters
     public static void Install()
     {
         List<string> missing = [];
-        Add(ProfilerCategory.Render, 1e-6, " ms", "CPU Total Frame Time", "CPU Main Thread Frame Time", "CPU Render Thread Frame Time", "GPU Frame Time");
+        Add(ProfilerCategory.Render, 1e-6, " ms", "CPU Main Thread Frame Time", "CPU Render Thread Frame Time", "GPU Frame Time");
         Add(ProfilerCategory.Render, 1, "", "SetPass Calls Count", "Draw Calls Count", "Total Batches Count", "Shadow Casters Count", "Visible Skinned Meshes Count");
         Add(ProfilerCategory.Render, 1e-3, "k", "Triangles Count", "Vertices Count");
         Add(ProfilerCategory.Memory, 1.0 / 1024, " KB", "GC Allocated In Frame");

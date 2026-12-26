@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>CRC3D_RenderOptimize</AssemblyName>
     <Product>CRC3D RenderOptimize</Product>
-    <Version>0.0.54</Version>
+    <Version>0.0.57</Version>
     <!-- The game's assemblies name newer framework versions than netstandard2.1. The game supplies its own. -->
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <LangVersion>latest</LangVersion>
@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Reference Include="Assembly-CSharp" HintPath="$(ManagedDir)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="AVProVideo.Script" HintPath="$(ManagedDir)\AVProVideo.Script.dll" Private="false" />
     <Reference Include="Unity.RenderPipelines.Core.Runtime" HintPath="$(ManagedDir)\Unity.RenderPipelines.Core.Runtime.dll" Private="false" />
     <Reference Include="Unity.RenderPipelines.Universal.Runtime" HintPath="$(ManagedDir)\Unity.RenderPipelines.Universal.Runtime.dll" Private="false" />
   </ItemGroup>

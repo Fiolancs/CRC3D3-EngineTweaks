@@ -484,7 +484,7 @@ internal static class MirrorViews
 
     public static string DescribeAndReset(int frames)
     {
-        string text = $"{(float)lookedAt / frames:0.0} in view, {(float)foundHidden / frames:0.0} of them hidden, {memory.DescribeAndReset(frames)}, {StencilMirror.DescribeAndReset(frames)}";
+        string text = $"{(float)lookedAt / frames:0.0} in view, {(float)foundHidden / frames:0.0} of them hidden, {memory.DescribeAndReset()}, {StencilMirror.DescribeAndReset(frames)}";
         ResetCounts();
         return text;
     }

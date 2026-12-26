@@ -118,6 +118,7 @@ internal sealed class ConfigWindow : MonoBehaviour
     {
         GUILayout.Space(8);
         Toggle(settings.UncappedFrameRate, "Uncapped frame rate (with vertical sync off)");
+        Toggle(settings.SkipHiddenBodies, "Do not pose hidden characters");
         // As it was: what is laid out must not change within an event.
         bool open = settings.Mirrors.Value;
         Toggle(settings.Mirrors, "<b>Change how mirrors are rendered</b>");

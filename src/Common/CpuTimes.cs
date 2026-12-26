@@ -11,9 +11,8 @@ namespace CRC3D_RenderOptimize.Common;
 /// </summary>
 internal static class CpuTimes
 {
-    /// <summary>Step: of Unity's frame. Script: a method that Unity calls. Call: a method that
-    /// a slow one of these calls. Part: anything else.</summary>
-    public enum Kind { Step, Script, Call, Part }
+    /// <summary>Step: of Unity's frame. Script: a method of the game, see ScriptTimes. Part: anything else.</summary>
+    public enum Kind { Step, Script, Part }
 
     private struct Clock
     {
@@ -21,7 +20,6 @@ internal static class CpuTimes
         public Kind Kind;
         public long Started, Total;
         public int Depth, Calls; // depth: a method can call itself
-        public bool Ignored;
     }
 
     private static readonly double toMs = 1000.0 / Stopwatch.Frequency;
@@ -59,8 +57,6 @@ internal static class CpuTimes
         if (!isMainThread)
             return;
         ref Clock clock = ref clocks[index];
-        if (clock.Ignored)
-            return;
         DebugTools.BeginZone(clock.Name);
         clock.Calls++;
         if (clock.Depth++ == 0)
@@ -79,11 +75,6 @@ internal static class CpuTimes
             clock.Total += Stopwatch.GetTimestamp() - clock.Started;
         DebugTools.EndZone();
     }
-
-    /// <summary>For good. Only while it does not run.</summary>
-    public static void Ignore(int index) => clocks[index].Ignored = true;
-
-    public static (string Name, double Ms, int Calls) Of(int index) => (clocks[index].Name, clocks[index].Total * toMs, clocks[index].Calls);
 
     /// <summary>What ran since the last Reset, the longest first.</summary>
     public static IEnumerable<(string Name, double Ms, int Calls)> Of(Kind kind) =>

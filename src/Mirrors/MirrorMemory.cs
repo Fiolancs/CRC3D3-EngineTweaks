@@ -7,8 +7,7 @@ namespace CRC3D_RenderOptimize.Mirrors;
 /// Remembers for each mirror whether it could be seen when it was last counted. Counts are a few frames old, so a mirror is
 /// only hidden once it has not been seen for a while, and one that nothing is known about counts as visible.
 ///
-/// Also measures how good that while is. Too short: mirrors go off and are back soon after. Too long: mirrors that cannot
-/// be seen are drawn for longer. No Unity in here, see test/.
+/// Also counts how often that while is too short: mirrors go off and are back soon after. No Unity in here, see test/.
 /// </summary>
 internal sealed class MirrorMemory
 {
@@ -20,13 +19,12 @@ internal sealed class MirrorMemory
     private sealed class Entry
     {
         public float Counted = float.NegativeInfinity, UnseenSince = -1; // -1: it was seen
-        public bool Off, EverSeen; // since it was new
+        public bool Off;
     }
 
     private readonly Dictionary<long, Entry> known = [];
     private readonly List<long> old = [];
-    private int wentOff, backSoon, keptOn, drawnUnseen, drawnNew;
-    private float longestKept, shortestOff = float.PositiveInfinity;
+    private int wentOff, backSoon;
 
     /// <summary>Seconds that a mirror stays on after it was last seen.</summary>
     public float Delay;
@@ -42,12 +40,7 @@ internal sealed class MirrorMemory
             return false;
         float unseen = now - entry.UnseenSince;
         if (unseen < Delay)
-        {
-            drawnUnseen++;
-            if (!entry.EverSeen)
-                drawnNew++;
             return false;
-        }
         if (!entry.Off)
         {
             entry.Off = true;
@@ -68,7 +61,7 @@ internal sealed class MirrorMemory
         if (now - entry.Counted > Fresh)
         {
             entry.UnseenSince = -1;
-            entry.Off = entry.EverSeen = false;
+            entry.Off = false;
         }
         entry.Counted = now;
         if (!seen)
@@ -77,27 +70,17 @@ internal sealed class MirrorMemory
                 entry.UnseenSince = now;
             return;
         }
-        if (entry.UnseenSince >= 0)
-            SeenAgain(key, entry, now - entry.UnseenSince);
+        if (entry.Off)
+            CameOn(key, now - entry.UnseenSince);
         entry.UnseenSince = -1;
         entry.Off = false;
-        entry.EverSeen = true;
     }
 
-    private void SeenAgain(long key, Entry entry, float unseen)
+    private void CameOn(long key, float unseen)
     {
-        if (entry.Off)
-        {
-            shortestOff = Math.Min(shortestOff, unseen);
-            if (unseen < Delay + Soon)
-                backSoon++;
-            CameBack?.Invoke(key, unseen);
-        }
-        else if (entry.EverSeen)
-        {
-            keptOn++;
-            longestKept = Math.Max(longestKept, unseen);
-        }
+        if (unseen < Delay + Soon)
+            backSoon++;
+        CameBack?.Invoke(key, unseen);
     }
 
     /// <summary>The camera is somewhere else.</summary>
@@ -116,18 +99,12 @@ internal sealed class MirrorMemory
         old.Clear();
     }
 
-    public string DescribeAndReset(int frames)
+    public string DescribeAndReset()
     {
-        string text = $"hide delay {Delay:0.00} s: {wentOff} went off, {backSoon} of them back within {Soon:0} s{(float.IsInfinity(shortestOff) ? "" : $" (after {shortestOff:0.00} s at least)")}, " +
-            $"{keptOn} times it kept one on that came back{(keptOn == 0 ? "" : $" (after {longestKept:0.00} s at most)")}, {(float)drawnUnseen / frames:0.00} unseen drawn/frame, {(float)drawnNew / frames:0.00} of them never seen";
+        string text = $"{wentOff} went off, {backSoon} of them back within {Soon:0} s";
         ResetCounts();
         return text;
     }
 
-    public void ResetCounts()
-    {
-        wentOff = backSoon = keptOn = drawnUnseen = drawnNew = 0;
-        longestKept = 0;
-        shortestOff = float.PositiveInfinity;
-    }
+    public void ResetCounts() => wentOff = backSoon = 0;
 }

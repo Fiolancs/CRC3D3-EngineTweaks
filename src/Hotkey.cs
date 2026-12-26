@@ -21,7 +21,6 @@ internal sealed class Hotkey : MonoBehaviour
     private int framesSinceLog;
     private float longestFrame;
     private bool wasOn = Mods.On;
-    private bool restart; // the last frame was not a normal one
 
     public static void Configure(Settings newSettings, ManualLogSource logger)
     {
@@ -59,9 +58,8 @@ internal sealed class Hotkey : MonoBehaviour
             toast.Show(message);
         }
         // Here and not when a setting changes, because no frame is being rendered now.
-        if (Mods.Update() | restart)
+        if (Mods.Update())
         {
-            restart = false;
             StartInterval();
             return;
         }
@@ -95,7 +93,7 @@ internal sealed class Hotkey : MonoBehaviour
             log.LogInfo($"{speed}, all modifications off{DebugTools.DescribeAndReset(framesSinceLog)}");
         else
             log.LogInfo($"{speed} | {Mods.DescribeAndReset()}{DebugTools.DescribeAndReset(framesSinceLog)}");
-        restart = Profile.WriteLog(framesSinceLog, settings.SceneInterval.Value);
+        Profile.WriteLog(framesSinceLog);
     }
 
     // Not KeyboardShortcut.IsDown: it ignores the shortcut while any other key, such as WASD, is held.

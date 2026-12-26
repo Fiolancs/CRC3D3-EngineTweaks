@@ -105,9 +105,9 @@ static class MirrorTest
         (frames, _) = Play(.3f, 3, t => t < 1 || t > 2);
         Expect(frames.TrueForAll(f => f.On || (f.Time > 1.3f && f.Time < 2.1f)), "back a few frames after it can be seen");
         (frames, MirrorMemory memory) = Play(.3f, 3, t => t % .4f > .2f);
-        Expect(frames.TrueForAll(f => f.On), "short gaps do not switch it"); Expect(memory.DescribeAndReset(180).Contains(" 0 went off"), "nothing went off");
+        Expect(frames.TrueForAll(f => f.On), "short gaps do not switch it"); Expect(memory.DescribeAndReset().StartsWith("0 went off"), "nothing went off");
         (frames, memory) = Play(.1f, 3, t => t % .4f > .2f);
-        string text = memory.DescribeAndReset(180); Expect(frames.Exists(f => !f.On) && !text.Contains(" 0 went off") && !text.Contains(" 0 of them back"), "too short a delay shows in the log line");
+        string text = memory.DescribeAndReset(); Expect(frames.Exists(f => !f.On) && !text.StartsWith("0 went off") && !text.Contains(" 0 of them back"), "too short a delay shows in the log line");
         (frames, _) = Play(.3f, 4, _ => false, t => t < 1 || t > 2);
         Expect(!frames.Find(f => f.Time > .9f).On && frames.Find(f => f.Time > 2).On && !frames[^1].On, "new again after it was out of the view");
         (frames, _) = Play(0, 1, _ => false);
