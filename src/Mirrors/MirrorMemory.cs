@@ -99,12 +99,7 @@ internal sealed class MirrorMemory
         old.Clear();
     }
 
-    public string DescribeAndReset()
-    {
-        string text = $"{wentOff} went off, {backSoon} of them back within {Soon:0} s";
-        ResetCounts();
-        return text;
-    }
+    public string Describe() => $"{wentOff} went off, {backSoon} of them back within {Soon:0} s";
 
     public void ResetCounts() => wentOff = backSoon = 0;
 }

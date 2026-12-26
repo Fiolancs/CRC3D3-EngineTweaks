@@ -131,12 +131,10 @@ internal static class HiddenBodies
 
     // ---- The log ----
 
-    public static string DescribeAndReset()
+    public static string Describe()
     {
         float perFrame = 1f / Math.Max(1, frames);
-        string text = $"{hidden * perFrame:0.0} of {all * perFrame:0.0} hidden, skipped {skips * perFrame:0.0}, shown without a pose {unposed}";
-        Reset();
-        return text;
+        return $"{hidden * perFrame:0.0} of {all * perFrame:0.0} hidden, skipped {skips * perFrame:0.0}, shown without a pose {unposed}";
     }
 
     public static void Reset() => frames = all = hidden = skips = unposed = 0;

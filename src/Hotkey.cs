@@ -70,8 +70,13 @@ internal sealed class Hotkey : MonoBehaviour
         float elapsed = Time.unscaledTime - lastLog;
         if (elapsed < settings.LogInterval.Value)
             return;
-        if (settings.LogStats.Value)
-            LogStats(elapsed);
+        // Nothing to report in menus and loading screens.
+        if (OcclusionCullingMgr.Instance != null)
+        {
+            if (settings.LogsStats)
+                LogStats(elapsed);
+            Profile.WriteLog(framesSinceLog);
+        }
         StartInterval();
     }
 
@@ -80,21 +85,12 @@ internal sealed class Hotkey : MonoBehaviour
         lastLog = Time.unscaledTime;
         framesSinceLog = 0;
         longestFrame = 0;
+        Mods.ResetCounts();
         Profile.Reset();
     }
 
-    private void LogStats(float elapsed)
-    {
-        // Nothing to report in menus and loading screens.
-        if (OcclusionCullingMgr.Instance == null)
-            return;
-        string speed = $"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms)";
-        if (!Mods.On)
-            log.LogInfo($"{speed}, all modifications off{DebugTools.DescribeAndReset(framesSinceLog)}");
-        else
-            log.LogInfo($"{speed} | {Mods.DescribeAndReset()}{DebugTools.DescribeAndReset(framesSinceLog)}");
-        Profile.WriteLog(framesSinceLog);
-    }
+    private void LogStats(float elapsed) =>
+        log.LogInfo($"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms){(Mods.On ? $" | {Mods.Describe()}" : ", all modifications off")}");
 
     // Not KeyboardShortcut.IsDown: it ignores the shortcut while any other key, such as WASD, is held.
     private static bool IsPressed(KeyboardShortcut key) =>

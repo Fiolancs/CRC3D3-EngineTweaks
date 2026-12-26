@@ -110,7 +110,8 @@ internal sealed class ConfigWindow : MonoBehaviour
         else
             GUILayout.Label("This is the stock game.");
         GUILayout.Space(8);
-        Toggle(settings.LogStats, $"Log the frame rate and counts every {settings.LogInterval.Value:0.#} s");
+        if (settings.Debug.Value)
+            Toggle(settings.LogStats, $"Log the frame rate and counts every {settings.LogInterval.Value:0.#} s");
         GUI.DragWindow();
     }
 
@@ -118,7 +119,7 @@ internal sealed class ConfigWindow : MonoBehaviour
     {
         GUILayout.Space(8);
         Toggle(settings.UncappedFrameRate, "Uncapped frame rate (with vertical sync off)");
-        Toggle(settings.SkipHiddenBodies, "Do not pose hidden characters");
+        Toggle(settings.SkipHiddenBodies, "Skip the IK of hidden characters");
         // As it was: what is laid out must not change within an event.
         bool open = settings.Mirrors.Value;
         Toggle(settings.Mirrors, "<b>Change how mirrors are rendered</b>");
@@ -127,13 +128,14 @@ internal sealed class ConfigWindow : MonoBehaviour
         if (open)
         {
             Row("Mirrors in view", $"{MirrorViews.InView.All}, {MirrorViews.InView.Hidden} hidden");
-            Row("GPU time", $"{GpuTimer.Mirrors.Average:0.00} ms");
+            if (DebugTools.On)
+                Row("GPU time", $"{GpuTimer.Mirrors.Average:0.00} ms");
             int distance = InTens(mirrorDistance);
             DrawRecursion();
-            mirrorDepth = Slider("Mirrors in mirrors", $"{mirrorDepth:0} deep", mirrorDepth, 1, 32);
+            mirrorDepth = Slider("Mirrors in mirrors", $"{mirrorDepth:0} deep", mirrorDepth, 0, 31);
             mirrorMinPixels = Slider("Smallest in mirrors", $"{mirrorMinPixels:0} pixels", mirrorMinPixels, 0, 2000);
             mirrorDistance = Slider("Reflected distance", distance == 0 ? "game's" : $"{distance} m", mirrorDistance, 0, 1000);
-            reflectivity = Slider("Reflectivity", $"{reflectivity:0} %", reflectivity, 50, 100);
+            reflectivity = Slider("Reflectivity", $"{reflectivity:0.00}", reflectivity, 0, 1);
             hideDelay = Slider("Hide after", $"{hideDelay:0.00} s", hideDelay, 0, 2);
             if (DebugTools.On)
                 Toggle(settings.DepthPriming, "Experiment: depth priming");
@@ -150,8 +152,8 @@ internal sealed class ConfigWindow : MonoBehaviour
                 settings.HideDelay.Value = InHundredths(hideDelay) / 100f;
             if (Mathf.RoundToInt(mirrorDepth) != settings.MirrorDepth.Value)
                 settings.MirrorDepth.Value = Mathf.RoundToInt(mirrorDepth);
-            if (Mathf.RoundToInt(reflectivity) != settings.Reflectivity.Value)
-                settings.Reflectivity.Value = Mathf.RoundToInt(reflectivity);
+            if (InHundredths(reflectivity) != InHundredths(settings.Reflectivity.Value))
+                settings.Reflectivity.Value = InHundredths(reflectivity) / 100f;
             if (InTens(mirrorDistance) != InTens(settings.MirrorDistance.Value))
                 settings.MirrorDistance.Value = InTens(mirrorDistance);
             if (Mathf.RoundToInt(mirrorMinPixels) != Mathf.RoundToInt(settings.MirrorMinPixels.Value))

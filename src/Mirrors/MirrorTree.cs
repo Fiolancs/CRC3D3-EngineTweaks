@@ -37,7 +37,7 @@ internal static class MirrorTree
     private const int MaxNames = 4096;
 
     private static readonly HashSet<long> drawnBefore = [];
-    // Only for debugging: what the keys are, and which mirrors were seen in which.
+    // Only for the log: what the keys are, and which mirrors were seen in which.
     private static readonly Dictionary<long, MirrorNode> named = [];
     private static readonly HashSet<(int Outer, int Inner)> pairs = [];
     private static readonly List<MirrorNode> waiting = [];
@@ -91,17 +91,17 @@ internal static class MirrorTree
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
             node.View = MirrorViews.Through(from, node.Mirror, node.Window, node.Outline, node.Corners);
-            // None deeper is ever drawn. When debugging they are counted all the same, to find out which there are.
-            if (node.Depth >= MirrorViews.MaxDepth && !DebugTools.On)
+            // None deeper is ever drawn. For the log they are counted all the same, to find out which there are.
+            if (node.Depth >= MirrorViews.MaxDepth && !MirrorViews.LogChanges)
                 continue;
             foreach (MirrorViews.Sighting sighting in MirrorViews.FindInside(node.Mirror, node.View))
             {
                 MirrorNode child = NodeOf(sighting, node);
-                if (DebugTools.On)
+                if (MirrorViews.LogChanges)
                     Name(child);
                 bool large = IsLargeEnough(child, child.Share * pixels);
                 // No more of it can be visible than its size, so a small one isn't even counted.
-                if (large || DebugTools.On)
+                if (large || MirrorViews.LogChanges)
                     node.Children.Add(child);
                 if (large && child.Depth <= MirrorViews.MaxDepth && !Memory.IsHidden(child.Key, Time.unscaledTime))
                     waiting.Add(child);
@@ -160,7 +160,7 @@ internal static class MirrorTree
     public static void SetCount(long key, int pixels)
     {
         Memory.SetCount(key, pixels >= LimitOf(key), Time.unscaledTime);
-        if (DebugTools.On && pixels > 0 && named.TryGetValue(key, out MirrorNode node) && node.Mirror != null && node.Parent.Mirror != null
+        if (MirrorViews.LogChanges && pixels > 0 && named.TryGetValue(key, out MirrorNode node) && node.Mirror != null && node.Parent.Mirror != null
             && pairs.Add((node.Parent.Mirror.GetInstanceID(), node.Mirror.GetInstanceID())))
             Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Parent.Mirror.name}' at {node.Parent.Mirror.transform.position}, {pixels} pixels, {node.Depth} deep");
     }

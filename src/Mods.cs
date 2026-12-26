@@ -31,11 +31,10 @@ internal static class Mods
         settings = newSettings;
         folder = pluginFolder;
         Feature.Configure(id, logger);
-        if (settings.Debug.Value)
+        if (settings.Debug.Value && settings.Profiling.Value)
         {
-            DebugTools.Install(id, folder, settings.Profiling.Value);
-            if (settings.Profiling.Value)
-                Profile.Install(id);
+            DebugTools.Install(id, folder);
+            Profile.Install(id);
         }
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
         frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
@@ -44,7 +43,7 @@ internal static class Mods
 
     /// <summary>
     /// Follows the settings. Not while a frame is being rendered. Returns whether something was switched: all counts
-    /// start again then, so that they are about one state only.
+    /// have to start again then, so that they are about one state only.
     /// </summary>
     public static bool Update()
     {
@@ -52,16 +51,17 @@ internal static class Mods
         bool switched = frameRate.Update(On) | hiddenBodies.Update(On) | Mirrors.Update(On);
         DebugTools.StockMirrors = !Mirrors.On;
         DebugTools.Collect();
-        if (!switched)
-            return false;
-        GpuTimer.Mirrors.TakeTotal();
+        if (switched && !On)
+            CheckPatches();
+        return switched;
+    }
+
+    public static void ResetCounts()
+    {
         DebugTools.Reset();
         Cameras.TakeFrames();
         MirrorViews.ResetCounts();
         HiddenBodies.Reset();
-        if (!On)
-            CheckPatches();
-        return true;
     }
 
     private static void Install(Feature owner)
@@ -93,10 +93,10 @@ internal static class Mods
         Feature.Log.LogInfo(left.Length == 0 ? "No patches left, this is the stock game" : $"Patches that could not be removed: {string.Join(", ", left)}");
     }
 
-    public static string DescribeAndReset()
+    public static string Describe()
     {
         int frames = Math.Max(1, Cameras.TakeFrames());
-        return (Mirrors.Works ? $"mirrors: {MirrorViews.DescribeAndReset(frames)}" : "mirrors: the game's")
-            + (hiddenBodies.Works ? $" | bodies: {HiddenBodies.DescribeAndReset()}" : " | bodies: the game's");
+        return (Mirrors.Works ? $"mirrors: {MirrorViews.Describe(frames)}" : "mirrors: the game's")
+            + (hiddenBodies.Works ? $" | bodies: {HiddenBodies.Describe()}" : " | bodies: the game's");
     }
 }

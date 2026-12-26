@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Mirrors;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -120,7 +121,11 @@ internal static class Profile
         Write("engine, average frame", EngineCounters.Describe());
         // Without it no 0 ms, which would look like a result.
         if (DebugTools.On)
+        {
+            string ours = DebugTools.StockMirrors ? "" : $" | our mirrors: GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {StencilMirror.CpuTime / frames:0.00} ms/frame";
+            Write("main camera", DebugTools.Describe(frames) + ours);
             WriteGpu(frames);
+        }
         WriteCpu(frames);
         Write("rooms", RoomChanges.Take());
     }
@@ -142,7 +147,7 @@ internal static class Profile
         // Regions are inside a camera, and cameras are not inside each other.
         ILookup<bool, (string Name, double Ms, int Count)> byCamera = regions.Select(region => (region.Name, (double)region.Ms, region.Count))
             .OrderByDescending(region => region.Item2).ToLookup(region => region.Name.StartsWith(DebugTools.CameraName, StringComparison.Ordinal));
-        // The time of the main camera is in the line with the frame rate.
+        // The main camera has its own line.
         if (byCamera[true].Count() > 1)
             Write("GPU, cameras", Table(byCamera[true], frames, MostRegions));
         ILookup<bool, (string Name, double Ms, int Count)> byOwner = byCamera[false].ToLookup(region => IsOurs(region.Name));

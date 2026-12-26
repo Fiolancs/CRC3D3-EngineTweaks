@@ -628,17 +628,15 @@ internal static unsafe class StencilMirror
         return MirrorMath.Pixels(window, size.width, size.height, margin);
     }
 
-    public static string DescribeAndReset(int frames)
-    {
-        string text = $"in the image {(float)drawn / frames:0.0} views/frame, up to {deepest} deep, {(float)skipped / frames:0.0} switched off/frame, CPU {cpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame, all mirrors GPU {GpuTimer.Mirrors.TakeTotal() / frames:0.00} ms/frame";
-        ResetCounts();
-        return text;
-    }
+    /// <summary>Milliseconds since the last reset.</summary>
+    public static double CpuTime => cpu.Elapsed.TotalMilliseconds;
+
+    public static string Describe(int frames) =>
+        $"in the image {(float)drawn / frames:0.0} views/frame, up to {deepest} deep, {(float)skipped / frames:0.0} switched off/frame";
 
     public static void ResetCounts()
     {
         drawn = skipped = deepest = 0;
-        GpuTimer.Mirrors.TakeTotal();
         cpu.Reset();
     }
 

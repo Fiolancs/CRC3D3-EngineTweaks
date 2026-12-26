@@ -35,7 +35,7 @@ internal static class MirrorViews
     private static readonly List<Mirror_2DandOculus> switchedOff = [];
     private static readonly List<(Renderer Renderer, bool WasOff)> hiddenSurfaces = [];
     private static readonly MirrorMemory memory = new();
-    private static readonly Dictionary<long, string> named = []; // only for debugging
+    private static readonly Dictionary<long, string> named = []; // only for the log
     private static readonly Vector3[] corners = new Vector3[4];
     private static readonly List<Renderer> renderers = [];
     private static readonly Dictionary<int, Camera> cameras = [];
@@ -56,13 +56,16 @@ internal static class MirrorViews
     public static (int All, int Hidden) InView { get; private set; }
     /// <summary>How deep mirrors in mirrors go in this frame. 1: there are none.</summary>
     public static int MaxDepth { get; private set; } = 1;
+    /// <summary>How many mirrors deep they may go inside one that you see directly. 0: there are none.</summary>
     public static int DepthLimit;
     public static Recursion Recursion;
     public static float MinPixels;
-    /// <summary>How far mirrors reflect at least, in metres. 0: as far as the game wants.</summary>
-    public static float LeastDistance;
+    /// <summary>How far mirrors reflect, in metres from the mirror on. 0: as far as the game wants.</summary>
+    public static float MaxDistance;
     /// <summary>Seconds that a mirror stays on after it was last seen.</summary>
     public static float HideDelay;
+    /// <summary>Logs every mirror that goes on or off, and every one that is seen in another.</summary>
+    public static bool LogChanges;
     private static bool Active => self.Works && Cameras.IsMainActive;
 
     public static void Install(Feature owner)
@@ -91,11 +94,8 @@ internal static class MirrorViews
         owner.Harmony.Patch(Method("IsOccludedByOcclusion"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(CheckingOcclusion)));
         owner.Harmony.Patch(Method("Reflection"), prefix: new HarmonyMethod(typeof(MirrorViews), nameof(BeforeReflection)));
         StencilMirror.Install(owner);
-        if (DebugTools.On)
-        {
-            memory.WentOff = (key, unseen) => Feature.Log.LogInfo($"Mirror '{NameOf(key)}' off, not seen for {unseen:0.00} s");
-            memory.CameBack = (key, unseen) => Feature.Log.LogInfo($"Mirror '{NameOf(key)}' on, was not seen for {unseen:0.00} s");
-        }
+        memory.WentOff = (key, unseen) => LogChange(key, $"off, not seen for {unseen:0.00} s");
+        memory.CameBack = (key, unseen) => LogChange(key, $"on, was not seen for {unseen:0.00} s");
         Cameras.BeforeFrame = Choose;
         Cameras.BeforeMain = BeforeMain;
         RenderPipelineManager.endCameraRendering += AfterCamera;
@@ -141,12 +141,16 @@ internal static class MirrorViews
     /// <summary>How many pixels of a mirror were visible a few frames ago. Also called for mirrors in mirrors, which do not matter here.</summary>
     public static void SetCount(long key, int pixels) => memory.SetCount(key, pixels > 0, Time.unscaledTime);
 
-    private static string NameOf(long key) => named.TryGetValue(key, out string name) ? name : key.ToString();
+    private static void LogChange(long key, string change)
+    {
+        if (LogChanges)
+            Feature.Log.LogInfo($"Mirror '{(named.TryGetValue(key, out string name) ? name : key.ToString())}' {change}");
+    }
 
     private static bool CannotBeSeen(Mirror_2DandOculus mirror)
     {
         long key = mirror.GetInstanceID();
-        if (DebugTools.On && !named.ContainsKey(key))
+        if (LogChanges && !named.ContainsKey(key))
             named[key] = mirror.name;
         // Also those that are off, to notice when they can be seen again.
         StencilMirror.InView.Add(mirror);
@@ -185,7 +189,7 @@ internal static class MirrorViews
             MirrorTree.Trim();
             memory.Trim(Time.unscaledTime);
             CheckJump(camera);
-            MaxDepth = Recursion == Recursion.On || (Recursion == Recursion.Auto && IsHighQuality()) ? DepthLimit : 1;
+            MaxDepth = Recursion == Recursion.On || (Recursion == Recursion.Auto && IsHighQuality()) ? 1 + DepthLimit : 1;
             Look(camera);
             budgetWinners.Clear();
             budgetWinners.UnionWith(chosen);
@@ -406,11 +410,7 @@ internal static class MirrorViews
         MirrorMath.LimitOffset((float)planeOffset.GetValue(mirror), NormalOf(mirror), mirror.transform.position, eye);
 
     // 0: no limit.
-    private static float DistanceOf(Mirror_2DandOculus mirror)
-    {
-        float distance = (float)cullDistance.GetValue(mirror);
-        return distance > 0 ? Math.Max(distance, LeastDistance) : 0;
-    }
+    private static float DistanceOf(Mirror_2DandOculus mirror) => MaxDistance > 0 ? MaxDistance : Math.Max(0, (float)cullDistance.GetValue(mirror));
 
     private static float See(in MirrorView viewer, Mirror_2DandOculus mirror, Renderer renderer, out Vector4 window, out Vector4[] outline)
     {
@@ -439,7 +439,8 @@ internal static class MirrorViews
     public static MirrorView Through(in MirrorView viewer, Mirror_2DandOculus mirror, Vector4 window, Vector4[] outline, Vector3[] at)
     {
         float distance = DistanceOf(mirror);
-        if (distance > 0 && viewer.Plane != Vector4.zero)
+        // Ours counts from the mirror on. From the eye, a mirror farther away than that would be empty.
+        if (distance > 0 && (MaxDistance > 0 || viewer.Plane != Vector4.zero))
             distance += Vector3.Distance(viewer.Eye, (at[0] + at[2]) / 2);
         return MirrorMath.Through(viewer, PlaneOf(mirror, viewer.Eye), window, outline, distance);
     }
@@ -482,12 +483,8 @@ internal static class MirrorViews
     /// <summary>The layers that a mirror shows.</summary>
     public static int MaskOf(Mirror_2DandOculus mirror) => (int)layerMask.GetValue(mirror);
 
-    public static string DescribeAndReset(int frames)
-    {
-        string text = $"{(float)lookedAt / frames:0.0} in view, {(float)foundHidden / frames:0.0} of them hidden, {memory.DescribeAndReset()}, {StencilMirror.DescribeAndReset(frames)}";
-        ResetCounts();
-        return text;
-    }
+    public static string Describe(int frames) =>
+        $"{(float)lookedAt / frames:0.0} in view, {(float)foundHidden / frames:0.0} of them hidden, {memory.Describe()}, {StencilMirror.Describe(frames)}";
 
     public static void ResetCounts()
     {

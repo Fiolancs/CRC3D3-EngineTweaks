@@ -12,7 +12,7 @@ namespace CRC3D_RenderOptimize.Common;
 
 /// <summary>
 /// Names every camera and pass of the frame for RenderDoc, puts our own work into Tracy if that plugin is there, and
-/// measures the main camera, or for Profile every region. Also for the stock game, to compare with. The game was built without URP's own names.
+/// measures the main camera, and every region for Profile. Also for the stock game, to compare with. The game was built without URP's own names.
 ///
 /// Decided once, when the game starts. When off, nothing is patched, and the calls here return at once.
 /// </summary>
@@ -65,8 +65,7 @@ internal static class DebugTools
     /// </summary>
     public static bool DepthPriming;
 
-    /// <param name="profile">Also measures every region on the GPU, and puts it into Tracy.</param>
-    public static void Install(string id, string folder, bool profile)
+    public static void Install(string id, string folder)
     {
         try
         {
@@ -82,30 +81,27 @@ internal static class DebugTools
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeCamera)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterCamera)));
             harmony.Patch(Method(typeof(Mirror_2DandOculus), "Reflection"),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeReflection)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterReflection)));
-            if (profile)
+            takeRegionTime = Native.Load<TakeRegionTimeFunction>("MirrorTakeRegionTime");
+            takeLostFrames = Native.Load<Native.GetIntFunction>("MirrorTakeLostFrames");
+            RenderPipelineManager.beginContextRendering += (context, _) => IssueFrame(context, BeginFrameEvent);
+            RenderPipelineManager.endContextRendering += (context, _) =>
             {
-                takeRegionTime = Native.Load<TakeRegionTimeFunction>("MirrorTakeRegionTime");
-                takeLostFrames = Native.Load<Native.GetIntFunction>("MirrorTakeLostFrames");
-                RenderPipelineManager.beginContextRendering += (context, _) => IssueFrame(context, BeginFrameEvent);
-                RenderPipelineManager.endContextRendering += (context, _) =>
-                {
-                    IssueFrame(context, EndFrameEvent);
-                    using Zone zone = new("RenderOptimize.Profiling.Submit");
-                    context.Submit(); // nothing else comes after the last camera
-                };
-            }
+                IssueFrame(context, EndFrameEvent);
+                using Zone zone = new("RenderOptimize.Profiling.Submit");
+                context.Submit(); // nothing else comes after the last camera
+            };
             On = true;
         }
         catch (Exception exception)
         {
             Feature.Log.LogError($"No names for RenderDoc and no times: {exception}");
         }
-        ConnectTracy(profile);
-        Feature.Log.LogInfo($"Debugging: {(On ? "on" : "failed")}, Tracy {(beginZone != null ? "found" : "not used")}. This costs some time in every frame");
+        ConnectTracy();
+        Feature.Log.LogInfo($"Profiling: {(On ? "on" : "failed")}, Tracy {(beginZone != null ? "found" : "not used")}. This costs some time in every frame");
     }
 
     // Only by name: this plugin has to build and run without Tracy.
-    private static void ConnectTracy(bool profile)
+    private static void ConnectTracy()
     {
         if (AccessTools.TypeByName("CRC3D_Tracy.TracyApi") is not { } api)
             return;
@@ -118,8 +114,6 @@ internal static class DebugTools
         }
         endZone = AccessTools.MethodDelegate<Action>(end);
         beginZone = AccessTools.MethodDelegate<Action<string>>(begin);
-        if (!profile)
-            return;
         beginGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Method(api, "BeginGpuZone"));
         endGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer>>(Method(api, "EndGpuZone"));
         plot = AccessTools.MethodDelegate<Action<string, double>>(Method(api, "Plot"));
@@ -376,24 +370,16 @@ internal static class DebugTools
         return regions;
     }
 
-    public static string DescribeAndReset(int frames)
+    public static string Describe(int frames)
     {
-        string text = "";
-        if (On)
-        {
-            text = $" | main camera{(DepthPriming ? " with depth priming" : "")}: GPU {GpuTimer.MainCamera.TakeTotal() / frames:0.00} ms/frame, CPU {mainCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame";
-            if (StockMirrors)
-                text += $" | the game's mirrors: GPU {GpuTimer.Mirrors.TakeTotal() / frames:0.00} ms/frame, CPU {stockMirrorCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame";
-        }
-        Reset();
-        return text;
+        string text = $"GPU {GpuTimer.MainCamera.Total / frames:0.00} ms/frame, CPU {mainCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame{(DepthPriming ? ", with depth priming" : "")}";
+        return StockMirrors ? $"{text} | the game's mirrors: GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {stockMirrorCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame" : text;
     }
 
     public static void Reset()
     {
-        GpuTimer.MainCamera.TakeTotal();
-        if (StockMirrors)
-            GpuTimer.Mirrors.TakeTotal();
+        GpuTimer.MainCamera.Reset();
+        GpuTimer.Mirrors.Reset();
         mainCpu.Reset();
         stockMirrorCpu.Reset();
     }
