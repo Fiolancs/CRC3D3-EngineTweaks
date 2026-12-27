@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>CRC3D3_EngineTweaks</AssemblyName>
     <Product>CRC3D3-EngineTweaks</Product>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <!-- The game's assemblies name newer framework versions than netstandard2.1. The game supplies its own. -->
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <LangVersion>latest</LangVersion>
