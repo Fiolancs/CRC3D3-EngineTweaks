@@ -32,15 +32,15 @@ internal static class Profile
             Harmony harmony = new($"debug.{id}.profile");
             ScriptTimes.Install(harmony);
             RoomChanges.Install(harmony);
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "RenderSingleCamera",
-                [typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()]) ?? throw new MissingMethodException("RenderSingleCamera"),
+            LoadingZones.Install(harmony);
+            MapLoading.Install(harmony);
+            harmony.Patch(Require.Method(typeof(UniversalRenderPipeline), "RenderSingleCamera",
+                typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforeCamera)), transpiler: new HarmonyMethod(typeof(Profile), nameof(ReplaceCalls)));
             // Not URP's Render, which Harmony can't patch. This is what Unity's native code calls.
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(RenderPipelineManager), "DoRenderLoop_Internal")
-                ?? throw new MissingMethodException("RenderPipelineManager", "DoRenderLoop_Internal"),
+            harmony.Patch(Require.Method(typeof(RenderPipelineManager), "DoRenderLoop_Internal"),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforePipeline)), finalizer: new HarmonyMethod(typeof(Profile), nameof(AfterPart)));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(RenderPipelineManager), "BeginContextRendering")
-                ?? throw new MissingMethodException("RenderPipelineManager", "BeginContextRendering"),
+            harmony.Patch(Require.Method(typeof(RenderPipelineManager), "BeginContextRendering"),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforeHandlers)), finalizer: new HarmonyMethod(typeof(Profile), nameof(AfterPart)));
             EngineCounters.Install();
             CpuTimes.Start();

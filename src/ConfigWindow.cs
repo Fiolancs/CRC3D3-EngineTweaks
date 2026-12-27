@@ -119,7 +119,10 @@ internal sealed class ConfigWindow : MonoBehaviour
     {
         GUILayout.Space(8);
         Toggle(settings.UncappedFrameRate, "Uncapped frame rate (with vertical sync off)");
-        Toggle(settings.SkipHiddenBodies, "Skip the IK of hidden characters");
+        Toggle(settings.SkipHiddenBodies, "Skip IK and breast physics of hidden characters");
+        Toggle(settings.FasterMapLoading, "Faster map loading (from the next load on)");
+        Toggle(settings.FasterOutfitChanges, "Faster outfit changes");
+        Toggle(settings.FasterTimeSkip, "Faster time skip (only the last outfits)");
         // As it was: what is laid out must not change within an event.
         bool open = settings.Mirrors.Value;
         Toggle(settings.Mirrors, "<b>Change how mirrors are rendered</b>");

@@ -119,8 +119,7 @@ internal static unsafe class StencilMirror
 
     private static SetCameraFunction CameraFunction(string name)
     {
-        MethodInfo method = AccessTools.DeclaredMethod(typeof(ScriptableRenderer), name, [typeof(CommandBuffer), typeof(CameraData).MakeByRefType()])
-            ?? throw new MissingMethodException(nameof(ScriptableRenderer), name);
+        MethodInfo method = Require.Method(typeof(ScriptableRenderer), name, typeof(CommandBuffer), typeof(CameraData).MakeByRefType());
         return (SetCameraFunction)Delegate.CreateDelegate(typeof(SetCameraFunction), method);
     }
 

@@ -17,7 +17,13 @@ internal sealed class Settings(ConfigFile config)
         "Lifts the game's limit of 60 frames per second. No effect with vertical sync on.");
 
     public readonly ConfigEntry<bool> SkipHiddenBodies = config.Bind("Optimization", "SkipIKForHiddenCharacters", true,
-        "Do not calculate the IK and twist bones of characters that the game hides. Their animation goes on.");
+        "Do not calculate the IK, twist bones and breast physics of characters that the game hides. Their animation goes on.");
+    public readonly ConfigEntry<bool> FasterMapLoading = config.Bind("Optimization", "FasterMapLoading", true,
+        "Load all characters of the map at the same time instead of one after another, which shortens the black screen. For the next time that the map loads.");
+    public readonly ConfigEntry<bool> FasterOutfitChanges = config.Bind("Optimization", "FasterOutfitChanges", true,
+        "Put on several small clothing items per frame instead of one. Takes up to 2 ms of a frame while someone changes.");
+    public readonly ConfigEntry<bool> FasterTimeSkip = config.Bind("Optimization", "FasterTimeSkip", true,
+        "Working characters only put on their last outfit when time is skipped, all at the same time, instead of one for each time of the day.");
 
     public readonly ConfigEntry<bool> Mirrors = config.Bind("Mirrors", "Enabled", true,
         "Render mirrors our way: only what can be seen in them, mirrors in mirrors, straight into the image.");

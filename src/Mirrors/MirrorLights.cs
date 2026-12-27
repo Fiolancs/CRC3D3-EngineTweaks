@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using CRC3D_RenderOptimize.Common;
 using HarmonyLib;
 using Unity.Collections;
 using UnityEngine;
@@ -42,9 +43,8 @@ internal static class MirrorLights
         for (int i = 0; i < vectors.Length; i++)
             vectors[i] = Field(vectorFields[i]);
         layerMasks = Field("m_AdditionalLightsLayerMasks");
-        validLayers = AccessTools.MethodDelegate<Func<uint, uint>>(AccessTools.DeclaredMethod(
-            typeof(ForwardLights).Assembly.GetType("UnityEngine.Rendering.Universal.RenderingLayerUtils"), "ToValidRenderingLayers")
-            ?? throw new MissingMethodException("ToValidRenderingLayers"));
+        validLayers = AccessTools.MethodDelegate<Func<uint, uint>>(Require.Method(
+            typeof(ForwardLights).Assembly.GetType("UnityEngine.Rendering.Universal.RenderingLayerUtils", throwOnError: true), "ToValidRenderingLayers"));
     }
 
     /// <summary>Starts with the main camera's lights. Then Add for each mirror, and Upload before the first of them is drawn.</summary>

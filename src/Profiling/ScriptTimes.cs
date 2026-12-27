@@ -24,6 +24,7 @@ internal static class ScriptTimes
         (typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)),
         (typeof(TBody), nameof(TBody.DoAutoTwist)),
         (typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)),
+        (typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), // inside Update
         (typeof(FaceOverdrawController), nameof(FaceOverdrawController.Tick)),
 
         (typeof(Maid), "Update"), // loads clothes
@@ -42,11 +43,26 @@ internal static class ScriptTimes
     public static void Install(Harmony harmony)
     {
         foreach ((Type type, string name) in scripts)
+            Measure(harmony, Require.Method(type, name));
+    }
+
+    /// <summary>What a script does as soon as it is created. Many have it from the class they are based on.</summary>
+    public static void MeasureWakeUp(Harmony harmony, Type script)
+    {
+        foreach (string name in new[] { "Awake", "OnEnable" })
         {
-            MethodInfo method = AccessTools.DeclaredMethod(type, name) ?? throw new MissingMethodException(type.Name, name);
-            clocks[method] = CpuTimes.Add($"{DebugTools.OwnerOf(type)}{type.Name}.{name}", CpuTimes.Kind.Script);
-            harmony.Patch(method, transpiler: new HarmonyMethod(typeof(ScriptTimes), nameof(AddClock)));
+            // Many have neither. AccessTools.Method would log a warning for each.
+            MethodInfo method = AccessTools.FindIncludingBaseTypes(script, type => type.GetMethod(name, AccessTools.allDeclared, null, Type.EmptyTypes, null));
+            // Mono has one body of a generic class for several types.
+            if (method != null && !method.IsAbstract && !method.DeclaringType.IsGenericType && !clocks.ContainsKey(method))
+                Measure(harmony, method);
         }
+    }
+
+    private static void Measure(Harmony harmony, MethodInfo method)
+    {
+        clocks[method] = CpuTimes.Add($"{DebugTools.OwnerOf(method.DeclaringType)}{method.DeclaringType.Name}.{method.Name}", CpuTimes.Kind.Script);
+        harmony.Patch(method, transpiler: new HarmonyMethod(typeof(ScriptTimes), nameof(AddClock)));
     }
 
     // Begin(clock); try { the method } finally { End(clock); }

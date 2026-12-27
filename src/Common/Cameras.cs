@@ -29,8 +29,8 @@ internal static class Cameras
 
     public static void Install(Harmony harmony)
     {
-        MethodInfo render = AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "RenderSingleCamera",
-            [typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()]) ?? throw new MissingMethodException("RenderSingleCamera");
+        MethodInfo render = Require.Method(typeof(UniversalRenderPipeline), "RenderSingleCamera",
+            typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType());
         harmony.Patch(render, prefix: new HarmonyMethod(typeof(Cameras), nameof(BeforeCamera)));
         RenderPipelineManager.beginContextRendering += BeforeRender;
     }

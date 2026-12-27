@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using CRC3D_RenderOptimize.Common;
 using UnityEngine.LowLevel;
+using UnityEngine.PlayerLoop;
 
 namespace CRC3D_RenderOptimize.Profiling;
 
@@ -44,11 +45,24 @@ internal static class FrameSteps
         string name = $"{DebugTools.OwnerOf(step.type)}{phase}.{step.type.Name}";
         if (!clocks.TryGetValue(name, out int clock))
             clocks[name] = clock = CpuTimes.Add(name, CpuTimes.Kind.Step);
-        return
-        [
-            new PlayerLoopSystem { type = typeof(Clock), updateDelegate = () => CpuTimes.Begin(clock) },
-            step,
-            new PlayerLoopSystem { type = typeof(Clock), updateDelegate = () => CpuTimes.End(clock) },
-        ];
+        // These two run compute shaders before the first camera, which would have no name on the GPU.
+        bool onGpu = step.type == typeof(PostLateUpdate.VFXUpdate) || step.type == typeof(PostLateUpdate.UpdateAllSkinnedMeshes);
+        return [Beside(Begin), step, Beside(End)];
+
+        static PlayerLoopSystem Beside(PlayerLoopSystem.UpdateFunction function) => new() { type = typeof(Clock), updateDelegate = function };
+
+        void Begin()
+        {
+            CpuTimes.Begin(clock);
+            if (onGpu)
+                DebugTools.IssueNow(name);
+        }
+
+        void End()
+        {
+            if (onGpu)
+                DebugTools.IssueNow(null);
+            CpuTimes.End(clock);
+        }
     }
 }

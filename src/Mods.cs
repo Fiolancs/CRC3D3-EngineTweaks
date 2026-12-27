@@ -3,7 +3,9 @@ using System.Linq;
 using BepInEx.Logging;
 using CRC3D_RenderOptimize.Bodies;
 using CRC3D_RenderOptimize.Common;
+using CRC3D_RenderOptimize.Dressing;
 using CRC3D_RenderOptimize.Frames;
+using CRC3D_RenderOptimize.Loading;
 using CRC3D_RenderOptimize.Mirrors;
 using CRC3D_RenderOptimize.Profiling;
 using HarmonyLib;
@@ -24,7 +26,7 @@ internal static class Mods
     private static Settings settings;
 
     public static Feature Mirrors { get; private set; }
-    private static Feature frameRate, hiddenBodies;
+    private static Feature frameRate, hiddenBodies, mapSetup, groupedItems, finalOutfits;
 
     public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
     {
@@ -39,6 +41,9 @@ internal static class Mods
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
         frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
         hiddenBodies = new Feature("Skip hidden bodies", () => settings.SkipHiddenBodies.Value, HiddenBodies.Install, HiddenBodies.Uninstall);
+        mapSetup = new Feature("Faster map loading", () => settings.FasterMapLoading.Value, MapSetup.Install, () => { });
+        groupedItems = new Feature("Faster outfit changes", () => settings.FasterOutfitChanges.Value, GroupedItems.Install, () => { });
+        finalOutfits = new Feature("Faster time skip", () => settings.FasterTimeSkip.Value, FinalOutfits.Install, FinalOutfits.Uninstall);
     }
 
     /// <summary>
@@ -48,7 +53,7 @@ internal static class Mods
     public static bool Update()
     {
         DebugTools.DepthPriming = On && settings.DepthPriming.Value;
-        bool switched = frameRate.Update(On) | hiddenBodies.Update(On) | Mirrors.Update(On);
+        bool switched = frameRate.Update(On) | hiddenBodies.Update(On) | mapSetup.Update(On) | groupedItems.Update(On) | finalOutfits.Update(On) | Mirrors.Update(On);
         DebugTools.StockMirrors = !Mirrors.On;
         DebugTools.Collect();
         if (switched && !On)

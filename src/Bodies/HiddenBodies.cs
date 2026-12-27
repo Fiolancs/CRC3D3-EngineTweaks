@@ -9,8 +9,8 @@ using UnityEngine.Rendering;
 namespace CRC3D_RenderOptimize.Bodies;
 
 /// <summary>
-/// The game does not draw the bodies that it hides, but still poses all of them. This skips their IK and twist bones. The
-/// animation goes on, and one that comes back is posed in the same frame. Linked bodies are not checked: only the player and
+/// The game does not draw the bodies that it hides, but still poses all of them. This skips their breast physics, IK and twist
+/// bones. The animation goes on, and one that comes back is posed in the same frame. Linked bodies are not checked: only the player and
 /// cutscenes link two of them, and then they are so close that the game shows or hides both.
 /// </summary>
 internal static class HiddenBodies
@@ -19,7 +19,11 @@ internal static class HiddenBodies
     private static readonly AccessTools.FieldRef<FullBodyIKMgr, List<AIKCtrl>> reservedDetaches = AccessTools.FieldRefAccess<FullBodyIKMgr, List<AIKCtrl>>("ReservedDetachList");
     private static readonly AccessTools.FieldRef<NPCOcclusionTargetRunner> visibilityCheck = AccessTools.StaticFieldRefAccess<NPCOcclusionTargetRunner>(AccessTools.DeclaredField(typeof(NPCOcclusionTargetRunner), "s_instance"));
 
+    private static readonly AccessTools.FieldRef<DynamicMuneBone, Maid> characterOf = AccessTools.FieldRefAccess<DynamicMuneBone, Maid>("Maid");
+    private static readonly AccessTools.FieldRef<DynamicMuneBone, MuneYureFade> fadeOf = AccessTools.FieldRefAccess<DynamicMuneBone, MuneYureFade>("yureFade");
+
     private static readonly HashSet<FullBodyIKMgr> paused = []; // skipped the last time, so their blends stand still
+    private static readonly HashSet<DynamicMuneBone> pausedBreasts = []; // the same, each side for itself
     private static readonly List<TBody> skipped = []; // in this frame
 
     private static Feature self;
@@ -35,6 +39,8 @@ internal static class HiddenBodies
         owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(NPCOcclusionTargetRunner), "LateUpdate"), postfix: new HarmonyMethod(typeof(HiddenBodies), nameof(AfterVisibilityCheck)));
         owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeIK)));
         owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(TBody), nameof(TBody.DoAutoTwist)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeTwist)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeBreastReset)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeBreastPhysics)));
         RenderPipelineManager.beginContextRendering += CountUnposed;
     }
 
@@ -42,6 +48,7 @@ internal static class HiddenBodies
     {
         RenderPipelineManager.beginContextRendering -= CountUnposed;
         paused.Clear();
+        pausedBreasts.Clear();
         skipped.Clear();
         untwisted = null;
         checkedFrame = -1;
@@ -55,9 +62,42 @@ internal static class HiddenBodies
         if (!self.Works || __instance != visibilityCheck())
             return;
         paused.RemoveWhere(ik => ik == null);
+        pausedBreasts.RemoveWhere(breast => breast == null);
         skipped.Clear();
         checkedFrame = Time.frameCount;
         frames++;
+    }
+
+    // In Update, so before the game decides who is visible. Who was skipped the last time gets this below, if it comes back.
+    private static bool BeforeBreastReset(DynamicMuneBone __instance) => !self.Works || !pausedBreasts.Contains(__instance);
+
+    // In LateUpdate, before the IK of the same body.
+    private static bool BeforeBreastPhysics(DynamicMuneBone __instance)
+    {
+        if (!self.Works)
+            return true;
+        try
+        {
+            if (IsChecked && IsHidden(characterOf(__instance).body0))
+            {
+                pausedBreasts.Add(__instance);
+                return false;
+            }
+            if (pausedBreasts.Remove(__instance))
+            {
+                // Would have ended while it was hidden. Without a time it is there at once.
+                MuneYureFade fade = fadeOf(__instance);
+                if (fade.IsBlending)
+                    __instance.RequestYure(fade.TargetOn);
+                // The physics add to this pose. It depends on what may have changed since: how the body lies, and its clothes.
+                __instance.EditApply();
+            }
+        }
+        catch (Exception exception)
+        {
+            self.Fail(exception.ToString());
+        }
+        return true;
     }
 
     private static bool BeforeIK(FullBodyIKMgr __instance)
@@ -68,7 +108,11 @@ internal static class HiddenBodies
             return true;
         try
         {
-            if (!CanSkip(__instance.body))
+            bool isHidden = IsHidden(__instance.body);
+            all++;
+            if (isHidden)
+                hidden++;
+            if (!isHidden || !IsChecked)
             {
                 if (paused.Remove(__instance))
                     FinishBlends(__instance);
@@ -103,15 +147,8 @@ internal static class HiddenBodies
 
     // ---- What they need ----
 
-    private static bool CanSkip(TBody body)
-    {
-        all++;
-        if (!IsHidden(body))
-            return false;
-        hidden++;
-        // Unity does not say whether the check or a body comes first. A body before it may still be shown in this frame.
-        return checkedFrame == Time.frameCount;
-    }
+    // Unity does not say whether the check or a body comes first. A body before it may still be shown in this frame.
+    private static bool IsChecked => checkedFrame == Time.frameCount;
 
     // Not Maid.RenderGate, which adds one if there is none.
     private static bool IsHidden(TBody body) => body.TryGetComponent(out CharacterRenderGate gate) && gate.IsHiddenApplied;

@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace CRC3D_RenderOptimize;
 
-[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.58")]
+[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.64")]
 [BepInDependency("github.fiolancs.plugins.crc3d3tracy", BepInDependency.DependencyFlags.SoftDependency)] // for DebugTools
 public class Plugin : BaseUnityPlugin
 {

@@ -7,6 +7,7 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.Rendering.Universal.Internal;
 
 namespace CRC3D_RenderOptimize.Common;
 
@@ -36,6 +37,7 @@ internal static class DebugTools
     private static readonly Dictionary<(Type Pass, RenderPassEvent Event, bool Main), string> passNames = [];
     private static readonly Stopwatch mainCpu = new(), stockMirrorCpu = new();
     private static AddNameFunction addName;
+    private static FieldInfo outlineQueue; // whether an outline pass is for opaque or transparent objects
     private static Action<string> beginZone; // null: no Tracy
     private static Action endZone;
     private static Action<CommandBuffer, string> beginGpuZone;
@@ -57,6 +59,7 @@ internal static class DebugTools
     public const string CameraName = "Unity.Camera ";
 
     public static bool On { get; private set; }
+    public static bool HasTracy => beginZone != null;
     /// <summary>The game draws its mirrors itself, so their time is measured here.</summary>
     public static bool StockMirrors;
     /// <summary>
@@ -72,14 +75,15 @@ internal static class DebugTools
             Native.Open(folder);
             addName = Native.Load<AddNameFunction>("MirrorAddName");
             otherName = addName("(other)");
+            outlineQueue = AccessTools.Field(AccessTools.Inner(typeof(OutlineRenderObjectsFeature), "OutlinePass"), "m_queueType") ?? throw new MissingFieldException("OutlinePass", "m_queueType");
             // Not our plugin's ID, because these patches stay when all modifications are off.
             Harmony harmony = new($"debug.{id}");
-            harmony.Patch(Method(typeof(ScriptableRenderer), "ExecuteRenderPass"),
+            harmony.Patch(Require.Method(typeof(ScriptableRenderer), "ExecuteRenderPass"),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforePass)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterPass)));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(UniversalRenderPipeline), "RenderSingleCamera",
-                [typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()]) ?? throw new MissingMethodException("RenderSingleCamera"),
+            harmony.Patch(Require.Method(typeof(UniversalRenderPipeline), "RenderSingleCamera",
+                typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeCamera)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterCamera)));
-            harmony.Patch(Method(typeof(Mirror_2DandOculus), "Reflection"),
+            harmony.Patch(Require.Method(typeof(Mirror_2DandOculus), "Reflection"),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeReflection)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterReflection)));
             takeRegionTime = Native.Load<TakeRegionTimeFunction>("MirrorTakeRegionTime");
             takeLostFrames = Native.Load<Native.GetIntFunction>("MirrorTakeLostFrames");
@@ -114,14 +118,11 @@ internal static class DebugTools
         }
         endZone = AccessTools.MethodDelegate<Action>(end);
         beginZone = AccessTools.MethodDelegate<Action<string>>(begin);
-        beginGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Method(api, "BeginGpuZone"));
-        endGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer>>(Method(api, "EndGpuZone"));
-        plot = AccessTools.MethodDelegate<Action<string, double>>(Method(api, "Plot"));
+        beginGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Require.Method(api, "BeginGpuZone"));
+        endGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer>>(Require.Method(api, "EndGpuZone"));
+        plot = AccessTools.MethodDelegate<Action<string, double>>(Require.Method(api, "Plot"));
         renderThreadEvent = Marshal.GetFunctionPointerForDelegate(onRenderThread);
     }
-
-    private static MethodInfo Method(Type type, string name) =>
-        AccessTools.DeclaredMethod(type, name) ?? throw new MissingMethodException(type.Name, name);
 
     // ---- For our own code ----
 
@@ -214,6 +215,23 @@ internal static class DebugTools
         endGpuZone?.Invoke(commands);
     }
 
+    /// <summary>
+    /// The same around what Unity does outside of all cameras. The log has no time of it, because that is only measured
+    /// while the cameras render. Without a name it ends the region.
+    /// </summary>
+    public static void IssueNow(string name)
+    {
+        if (!ready)
+            return;
+        CommandBuffer commands = CommandBufferPool.Get("Debug");
+        if (name != null)
+            Begin(commands, name);
+        else
+            End(commands);
+        Graphics.ExecuteCommandBuffer(commands);
+        CommandBufferPool.Release(commands);
+    }
+
     private static void BeginRegion(CommandBuffer commands, string name)
     {
         if (!ready)
@@ -278,8 +296,24 @@ internal static class DebugTools
     {
         (Type, RenderPassEvent, bool) key = (renderPass.GetType(), renderPass.renderPassEvent, inMain);
         if (!passNames.TryGetValue(key, out string name))
-            passNames[key] = name = $"{OwnerOf(key.Item1)}{key.Item1.Name}, {key.Item2}{(inMain ? "" : ", other camera")}";
+            passNames[key] = name = $"{NameOf(renderPass)}{(inMain ? "" : ", other camera")}";
         Issue(context, name);
+    }
+
+    // The type's name, and which one it is if a camera has several of that type.
+    private static string NameOf(ScriptableRenderPass renderPass)
+    {
+        Type type = renderPass.GetType();
+        // Unity's template for a new feature calls its pass that, and the game has many of them.
+        string name = OwnerOf(type) + (type.Name == "CustomRenderPass" ? type.DeclaringType.Name : type.Name);
+        return renderPass switch
+        {
+            DrawObjectsPass => name + (renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingTransparents ? ", Opaques" : ", Transparents"),
+            CopyDepthPass when renderPass.renderPassEvent == RenderPassEvent.AfterRenderingPrePasses => $"{name}, DepthPriming",
+            CopyDepthPass when renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingOpaques => $"{name}, Decals",
+            _ when type.DeclaringType == typeof(OutlineRenderObjectsFeature) => $"{name}, {outlineQueue.GetValue(renderPass)}s",
+            _ => name,
+        };
     }
 
     private static void AfterPass(ScriptableRenderContext context) => Issue(context, null);
