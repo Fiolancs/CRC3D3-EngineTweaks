@@ -12,14 +12,10 @@
     <RootNamespace>CRC3D3_EngineTweaks</RootNamespace>
     <RestoreAdditionalProjectSources>
       https://api.nuget.org/v3/index.json;
-      https://nuget.bepinex.dev/v3/index.json;
-      https://nuget.samboy.dev/v3/index.json
+      https://nuget.bepinex.dev/v3/index.json
     </RestoreAdditionalProjectSources>
     <!-- This file is in src so that src is the root namespace. The output stays in the folder above. -->
     <BaseOutputPath>..\bin\</BaseOutputPath>
-    <!-- Override with: dotnet build -p:GameDir="..." -->
-    <GameDir Condition="'$(GameDir)' == ''">E:\Games\KISS\CRC 3D 3</GameDir>
-    <ManagedDir>$(GameDir)\CRC 3D 3_Data\Managed</ManagedDir>
   </PropertyGroup>
 
   <ItemGroup>

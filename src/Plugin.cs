@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace CRC3D3_EngineTweaks;
 
 [BepInPlugin("fiolancs.crc3d3.enginetweaks", "CRC3D3-EngineTweaks", MyPluginInfo.PLUGIN_VERSION)]
-[BepInDependency("github.fiolancs.plugins.crc3d3tracy", BepInDependency.DependencyFlags.SoftDependency)] // for DebugTools
+[BepInDependency("fiolancs.crc3d3.tracy", BepInDependency.DependencyFlags.SoftDependency)] // for DebugTools
 public class Plugin : BaseUnityPlugin
 {
     // Nothing here may depend on this component staying alive: unless BepInEx's HideManagerGameObject
