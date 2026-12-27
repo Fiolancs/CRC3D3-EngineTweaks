@@ -11,7 +11,6 @@ Changed game implementation to stencil based and removed the mirror limit. Game 
 1. Skip certain calculations for hidden NPCs.
 1. Changes initial and time of day loading.  
 
-License: MIT, see [LICENSE](LICENSE).
 
 ## Installing
 

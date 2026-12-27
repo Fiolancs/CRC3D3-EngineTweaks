@@ -100,7 +100,7 @@ internal static class DebugTools
     // Only by name: this plugin has to build and run without Tracy.
     private static void ConnectTracy()
     {
-        if (AccessTools.TypeByName("CRC3D_Tracy.TracyApi") is not { } api)
+        if (AccessTools.TypeByName("CRC3D3_Tracy.TracyApi") is not { } api)
             return;
         object version = AccessTools.Field(api, "Version")?.GetValue(null);
         MethodInfo begin = AccessTools.Method(api, "BeginZone", [typeof(string)]), end = AccessTools.Method(api, "EndZone", []);

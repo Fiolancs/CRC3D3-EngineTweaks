@@ -11,8 +11,8 @@ namespace CRC3D3_EngineTweaks.Common;
 /// </summary>
 internal static class CpuTimes
 {
-    /// <summary>Step: of Unity's frame. Script: a method of the game, see ScriptTimes. Part: anything else.</summary>
-    public enum Kind { Step, Script, Part }
+    /// <summary>Script: a method of the game, see ScriptTimes. Part: anything else.</summary>
+    public enum Kind { Script, Part }
 
     private struct Clock
     {
@@ -68,9 +68,6 @@ internal static class CpuTimes
         if (!isMainThread)
             return;
         ref Clock clock = ref clocks[index];
-        // The steps are put into the frame while it runs, so the first one can be an end.
-        if (clock.Depth == 0)
-            return;
         if (--clock.Depth == 0)
             clock.Total += Stopwatch.GetTimestamp() - clock.Started;
         DebugTools.EndZone();

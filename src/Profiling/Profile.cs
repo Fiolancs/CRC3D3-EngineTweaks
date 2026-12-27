@@ -20,7 +20,7 @@ namespace CRC3D3_EngineTweaks.Profiling;
 internal static class Profile
 {
     private const double Smallest = 0.02; // ms a frame, less is left out
-    private const int MostRegions = 25, MostSteps = 15, MostScripts = 20, MostParts = 15;
+    private const int MostRegions = 25, MostScripts = 20, MostParts = 15;
 
     public static bool On { get; private set; }
 
@@ -138,7 +138,7 @@ internal static class Profile
         CpuTimes.Reset();
         EngineCounters.Reset();
         DebugTools.TakeRegions(out _);
-        FrameSteps.Install();
+        GpuSteps.Install();
     }
 
     private static void WriteGpu(int frames)
@@ -157,9 +157,6 @@ internal static class Profile
 
     private static void WriteCpu(int frames)
     {
-        (string Name, double Ms, int Calls)[] steps = [.. CpuTimes.Of(CpuTimes.Kind.Step)];
-        double all = steps.Sum(step => step.Ms), waiting = steps.Where(step => step.Name == FrameSteps.Wait).Sum(step => step.Ms);
-        Write("CPU, main thread", $"{(all - waiting) / frames:0.00} ms/frame, and {waiting / frames:0.00} waiting for the last image: {Table(steps, frames, MostSteps)}");
         ILookup<bool, (string Name, double Ms, int Calls)> parts = CpuTimes.Of(CpuTimes.Kind.Part).ToLookup(part => IsOurs(part.Name));
         Write("CPU, rendering", Table(parts[false], frames, MostParts));
         Write("CPU, EngineTweaks", Table(parts[true], frames, MostParts));
