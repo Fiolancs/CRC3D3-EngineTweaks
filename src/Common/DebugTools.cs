@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.Rendering.Universal.Internal;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
 /// Names every camera and pass of the frame for RenderDoc, puts our own work into Tracy if that plugin is there, and
@@ -52,8 +52,6 @@ internal static class DebugTools
     private static IntPtr renderThreadEvent; // null: not measured
     private static bool renderThreadOpen; // only used on the render thread
     private static Zone mainZone;
-    private static UniversalRenderer primed;
-    private static DepthPrimingMode primedBefore;
 
     /// <summary>What the name of every camera's region starts with.</summary>
     public const string CameraName = "Unity.Camera ";
@@ -62,11 +60,6 @@ internal static class DebugTools
     public static bool HasTracy => beginZone != null;
     /// <summary>The game draws its mirrors itself, so their time is measured here.</summary>
     public static bool StockMirrors;
-    /// <summary>
-    /// An experiment: the main camera's depth prepass is drawn with the image's samples and used for the opaque objects, so
-    /// that hidden pixels are not shaded. What has no prepass disappears.
-    /// </summary>
-    public static bool DepthPriming;
 
     public static void Install(string id, string folder)
     {
@@ -91,7 +84,7 @@ internal static class DebugTools
             RenderPipelineManager.endContextRendering += (context, _) =>
             {
                 IssueFrame(context, EndFrameEvent);
-                using Zone zone = new("RenderOptimize.Profiling.Submit");
+                using Zone zone = new("EngineTweaks.Profiling.Submit");
                 context.Submit(); // nothing else comes after the last camera
             };
             On = true;
@@ -127,7 +120,7 @@ internal static class DebugTools
     // ---- For our own code ----
 
     /// <summary>What the names of all our own regions and zones start with.</summary>
-    public const string Ours = "RenderOptimize.";
+    public const string Ours = "EngineTweaks.";
 
     /// <summary>Whose code a type is, as the beginning of a name.</summary>
     public static string OwnerOf(Type type)
@@ -289,7 +282,7 @@ internal static class DebugTools
             EndZone();
         renderThreadOpen = frameEvent == BeginFrameEvent;
         if (renderThreadOpen)
-            BeginZone("RenderOptimize.RenderThread.Frame");
+            BeginZone("EngineTweaks.RenderThread.Frame");
     }
 
     private static void BeforePass(ScriptableRenderContext context, ScriptableRenderPass renderPass)
@@ -309,7 +302,6 @@ internal static class DebugTools
         return renderPass switch
         {
             DrawObjectsPass => name + (renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingTransparents ? ", Opaques" : ", Transparents"),
-            CopyDepthPass when renderPass.renderPassEvent == RenderPassEvent.AfterRenderingPrePasses => $"{name}, DepthPriming",
             CopyDepthPass when renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingOpaques => $"{name}, Decals",
             _ when type.DeclaringType == typeof(OutlineRenderObjectsFeature) => $"{name}, {outlineQueue.GetValue(renderPass)}s",
             _ => name,
@@ -325,12 +317,6 @@ internal static class DebugTools
         {
             mainCpu.Start();
             mainZone = new Zone("Unity.RenderSingleCamera, main camera");
-            if (DepthPriming && cameraData.renderer is UniversalRenderer renderer)
-            {
-                primed = renderer;
-                primedBefore = renderer.depthPrimingMode;
-                renderer.depthPrimingMode = DepthPrimingMode.Forced;
-            }
         }
         // The game flips the triangles for a whole camera when it renders a reflection.
         flipped = !main && GL.invertCulling;
@@ -346,10 +332,6 @@ internal static class DebugTools
         Issue(context, null, true, main ? GpuTimer.MainCamera : null);
         if (!main)
             return;
-        // The other cameras can have the same renderer.
-        if (primed != null)
-            primed.depthPrimingMode = primedBefore;
-        primed = null;
         mainZone.Dispose();
         mainZone = default;
         mainCpu.Stop();
@@ -406,7 +388,7 @@ internal static class DebugTools
 
     public static string Describe(int frames)
     {
-        string text = $"GPU {GpuTimer.MainCamera.Total / frames:0.00} ms/frame, CPU {mainCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame{(DepthPriming ? ", with depth priming" : "")}";
+        string text = $"GPU {GpuTimer.MainCamera.Total / frames:0.00} ms/frame, CPU {mainCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame";
         return StockMirrors ? $"{text} | the game's mirrors: GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {stockMirrorCpu.Elapsed.TotalMilliseconds / frames:0.00} ms/frame" : text;
     }
 

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
 /// Remembers for each mirror whether it could be seen when it was last counted. Counts are a few frames old, so a mirror is

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Checks MirrorMath.cs, MirrorMemory.cs and ViewMath.cs without the game: dotnet run -c Release (project: test) -->
+  <!-- Checks MirrorMath.cs, MirrorMemory.cs and ViewMath.cs without the game: dotnet run -c Release (in this folder) -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
@@ -7,9 +7,9 @@
     <GameDir Condition="'$(GameDir)' == ''">E:\Games\KISS\CRC 3D 3</GameDir>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Mirrors\MirrorMath.cs" />
-    <Compile Include="..\src\Mirrors\MirrorMemory.cs" />
-    <Compile Include="..\src\Common\ViewMath.cs" />
+    <Compile Include="..\..\src\Mirrors\MirrorMath.cs" />
+    <Compile Include="..\..\src\Mirrors\MirrorMemory.cs" />
+    <Compile Include="..\..\src\Common\ViewMath.cs" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(GameDir)\CRC 3D 3_Data\Managed\UnityEngine.CoreModule.dll" />
   </ItemGroup>
 </Project>

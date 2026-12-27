@@ -2,9 +2,9 @@ using System.IO;
 using BepInEx;
 using UnityEngine.Rendering;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D3_EngineTweaks;
 
-[BepInPlugin("github.fiolancs.plugins.crc3d3renderoptimize", "CRC3D3-RenderOptimize", "0.0.64")]
+[BepInPlugin("fiolancs.crc3d3.enginetweaks", "CRC3D3-EngineTweaks", MyPluginInfo.PLUGIN_VERSION)]
 [BepInDependency("github.fiolancs.plugins.crc3d3tracy", BepInDependency.DependencyFlags.SoftDependency)] // for DebugTools
 public class Plugin : BaseUnityPlugin
 {

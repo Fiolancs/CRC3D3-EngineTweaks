@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using CrcMove;
 using HarmonyLib;
 using UnityEngine;
 using WfSystem.Serialization;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>
 /// The game creates its whole map in one call, which takes 8 seconds. This splits it by prefab, and each of those into
@@ -91,7 +91,7 @@ internal static class MapLoading
     // These run inside Object.Instantiate. Which scripts a prefab has is only known once it is there.
     private static void MeasureScripts(GameObject prefab)
     {
-        using DebugTools.Zone zone = new("RenderOptimize.Profiling.MeasureScripts");
+        using DebugTools.Zone zone = new("EngineTweaks.Profiling.MeasureScripts");
         foreach (MonoBehaviour script in prefab.GetComponentsInChildren<MonoBehaviour>(true))
         {
             // Null: a script that the game does not have.

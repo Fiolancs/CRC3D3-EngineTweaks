@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
 /// The meshes of the mirrors, for the DLL. Many are not rectangles: some are round, others several panes with wall between

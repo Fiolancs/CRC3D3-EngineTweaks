@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using UnityEngine.LowLevel;
 using UnityEngine.PlayerLoop;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>Measures every step of Unity's frame: scripts, physics, animation, rendering, waiting for the GPU.</summary>
 internal static class FrameSteps

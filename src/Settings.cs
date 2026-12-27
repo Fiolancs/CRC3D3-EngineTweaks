@@ -1,22 +1,21 @@
 using BepInEx.Configuration;
-using CRC3D_RenderOptimize.Mirrors;
-using UnityEngine;
+using CRC3D3_EngineTweaks.Mirrors;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D3_EngineTweaks;
 
 /// <summary>Whether mirrors show other mirrors. Auto: only at the game's highest mirror quality.</summary>
 internal enum Recursion { Auto, On, Off }
 
 internal sealed class Settings(ConfigFile config)
 {
-    public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", new KeyboardShortcut(KeyCode.F10),
-        "Turns everything off, as if this plugin was not installed, and on again.");
-    public readonly ConfigEntry<KeyboardShortcut> WindowKey = config.Bind("General", "SettingsWindowKey", new KeyboardShortcut(KeyCode.F9),
-        "Opens and closes the settings window.");
+    public readonly ConfigEntry<KeyboardShortcut> KillKey = config.Bind("General", "KillSwitchKey", KeyboardShortcut.Empty,
+        "Turns everything off, as if this plugin was not installed, and on again. For example F10.");
+    public readonly ConfigEntry<KeyboardShortcut> WindowKey = config.Bind("General", "SettingsWindowKey", KeyboardShortcut.Empty,
+        "Opens and closes the settings window. For example F9.");
     public readonly ConfigEntry<bool> UncappedFrameRate = config.Bind("General", "UncappedFrameRate", true,
         "Lifts the game's limit of 60 frames per second. No effect with vertical sync on.");
 
-    public readonly ConfigEntry<bool> SkipHiddenBodies = config.Bind("Optimization", "SkipIKForHiddenCharacters", true,
+    public readonly ConfigEntry<bool> SkipHiddenCharacters = config.Bind("Optimization", "SkipIKForHiddenCharacters", true,
         "Do not calculate the IK, twist bones and breast physics of characters that the game hides. Their animation goes on.");
     public readonly ConfigEntry<bool> FasterMapLoading = config.Bind("Optimization", "FasterMapLoading", true,
         "Load all characters of the map at the same time instead of one after another, which shortens the black screen. For the next time that the map loads.");
@@ -49,8 +48,6 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<bool> Profiling = config.Bind("Debug", "Profiling", false,
         "Name all cameras, passes and mirrors for RenderDoc, and measure every pass on the GPU, and every step of the frame and the game's slowest scripts on the CPU. " +
         "The times go to the log, and to Tracy if that plugin is installed. Costs time. Needs a restart of the game.");
-    public readonly ConfigEntry<bool> DepthPriming = config.Bind("Debug", "DepthPriming", false,
-        "Experiment, only with Profiling: use the depth prepass to skip hidden pixels. Some objects can disappear.");
     public readonly ConfigEntry<bool> LogStats = config.Bind("Debug", "LogStats", true,
         "Write the frame rate and the counts of mirrors and characters to the log, every mirror that goes on or off, and every mirror that is seen in another.");
     public readonly ConfigEntry<float> LogInterval = config.Bind("Debug", "LogInterval", 5f, new ConfigDescription(

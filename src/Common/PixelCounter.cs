@@ -1,7 +1,8 @@
 using System;
 using System.Runtime.InteropServices;
+using UnityEngine.Rendering;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
 /// Counts on the GPU how many pixels of something can be seen, without waiting for it: the results come a few frames
@@ -9,6 +10,8 @@ namespace CRC3D_RenderOptimize.Common;
 /// </summary>
 internal sealed class PixelCounter
 {
+    private const int CollectEvent = 19996; // same as in mirror.cpp
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int TakeFunction(int counter, out long key, out int pixels);
 
@@ -27,6 +30,9 @@ internal sealed class PixelCounter
         if (Handle < 0)
             throw new InvalidOperationException("no pixel counter left");
     }
+
+    /// <summary>Once per frame, for all counters: what the GPU has finished by then can be taken in the next frame.</summary>
+    public static void Collect(CommandBuffer commands) => commands.IssuePluginEvent(Native.RenderEvent, CollectEvent);
 
     /// <summary>The oldest first. False if there is no other.</summary>
     public bool Take(out long key, out int pixels) => take(Handle, out key, out pixels) != 0;

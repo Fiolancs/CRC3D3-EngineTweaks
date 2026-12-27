@@ -5,13 +5,13 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>The DLL that draws the mirror masks, counts pixels and measures time with Direct3D. See native/.</summary>
 internal static class Native
 {
     private const string FileName = "CRC3D_Mirrors.dll";
-    private const int Version = 21;
+    private const int Version = 1;
     private static IntPtr library;
     private static CreateFunction create;
     private static bool created;

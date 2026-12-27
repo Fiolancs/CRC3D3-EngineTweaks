@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
 /// Decides which mirrors are on, and knows how to look through one. StencilMirror draws them into the main camera's image.
@@ -179,7 +179,7 @@ internal static class MirrorViews
             return;
         try
         {
-            using DebugTools.Zone zone = new("RenderOptimize.Mirrors.Choose");
+            using DebugTools.Zone zone = new("EngineTweaks.Mirrors.Choose");
             if (camera.orthographic)
                 throw new NotSupportedException("the main camera has no perspective");
             NestedViews.Update();

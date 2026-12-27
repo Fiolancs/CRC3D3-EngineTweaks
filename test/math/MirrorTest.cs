@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using CRC3D_RenderOptimize.Common;
-using CRC3D_RenderOptimize.Mirrors;
+using CRC3D3_EngineTweaks.Common;
+using CRC3D3_EngineTweaks.Mirrors;
 using UnityEngine;
 
 // Follows random light paths eye -> mirror -> ... -> point, and checks that the point is inside the culling

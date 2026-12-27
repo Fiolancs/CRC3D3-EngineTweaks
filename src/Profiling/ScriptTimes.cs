@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using CRC;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using CrcMove.Controller;
 using HarmonyLib;
 using RenderHeads.Media.AVProVideo;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>
 /// Measures the game's scripts that matter. In five recorded sessions these took 0.4 ms a frame for a while, or stopped the

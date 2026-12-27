@@ -1,11 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize.Dressing;
+namespace CRC3D3_EngineTweaks.Dressing;
 
 /// <summary>
 /// The game changes clothes one item per frame, however small the item is. This goes on with the next one in the same frame, until

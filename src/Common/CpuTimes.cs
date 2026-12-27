@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
 /// CPU time of named parts of the main thread, for the log and as zones in Tracy. The time of a part includes those

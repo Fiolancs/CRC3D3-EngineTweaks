@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
 /// The game's culling only knows its own views. It hides rooms that are only seen in a

@@ -1,8 +1,8 @@
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize.Frames;
+namespace CRC3D3_EngineTweaks.Frames;
 
 /// <summary>
 /// The game draws at most 60 frames per second and has no setting for that. This lifts the limit. The one in the game's

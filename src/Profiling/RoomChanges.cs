@@ -4,7 +4,7 @@ using System.Linq;
 using Bg.OcclusionCulling;
 using HarmonyLib;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>Which rooms the game shows and hides, for the log.</summary>
 internal static class RoomChanges

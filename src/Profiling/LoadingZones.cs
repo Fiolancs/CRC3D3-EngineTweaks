@@ -5,13 +5,13 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CRC;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using CrcMove;
 using HarmonyLib;
 using UnityEngine;
 using Win32Exception = System.ComponentModel.Win32Exception;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>
 /// Shows in Tracy how long the game loads: when it starts, a scene, the map, and another time of the day. That takes many frames, and

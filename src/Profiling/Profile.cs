@@ -3,14 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using CRC3D_RenderOptimize.Common;
-using CRC3D_RenderOptimize.Mirrors;
+using CRC3D3_EngineTweaks.Common;
+using CRC3D3_EngineTweaks.Mirrors;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>
 /// Where the time of a frame goes, on the CPU and the GPU. Goes into the log, and into Tracy
@@ -152,7 +152,7 @@ internal static class Profile
             Write("GPU, cameras", Table(byCamera[true], frames, MostRegions));
         ILookup<bool, (string Name, double Ms, int Count)> byOwner = byCamera[false].ToLookup(region => IsOurs(region.Name));
         Write($"GPU, parts of the cameras{(lost > 0 ? $", {lost} of {frames} frames could not be measured" : "")}", Table(byOwner[false], frames, MostRegions));
-        Write("GPU, RenderOptimize", Table(byOwner[true], frames, MostRegions));
+        Write("GPU, EngineTweaks", Table(byOwner[true], frames, MostRegions));
     }
 
     private static void WriteCpu(int frames)
@@ -162,7 +162,7 @@ internal static class Profile
         Write("CPU, main thread", $"{(all - waiting) / frames:0.00} ms/frame, and {waiting / frames:0.00} waiting for the last image: {Table(steps, frames, MostSteps)}");
         ILookup<bool, (string Name, double Ms, int Calls)> parts = CpuTimes.Of(CpuTimes.Kind.Part).ToLookup(part => IsOurs(part.Name));
         Write("CPU, rendering", Table(parts[false], frames, MostParts));
-        Write("CPU, RenderOptimize", Table(parts[true], frames, MostParts));
+        Write("CPU, EngineTweaks", Table(parts[true], frames, MostParts));
         Write("CPU, scripts", Table(CpuTimes.Of(CpuTimes.Kind.Script), frames, MostScripts));
     }
 

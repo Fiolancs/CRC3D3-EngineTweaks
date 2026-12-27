@@ -1,16 +1,16 @@
 using System;
 using System.Linq;
 using BepInEx.Logging;
-using CRC3D_RenderOptimize.Bodies;
-using CRC3D_RenderOptimize.Common;
-using CRC3D_RenderOptimize.Dressing;
-using CRC3D_RenderOptimize.Frames;
-using CRC3D_RenderOptimize.Loading;
-using CRC3D_RenderOptimize.Mirrors;
-using CRC3D_RenderOptimize.Profiling;
+using CRC3D3_EngineTweaks.Characters;
+using CRC3D3_EngineTweaks.Common;
+using CRC3D3_EngineTweaks.Dressing;
+using CRC3D3_EngineTweaks.Frames;
+using CRC3D3_EngineTweaks.Loading;
+using CRC3D3_EngineTweaks.Mirrors;
+using CRC3D3_EngineTweaks.Profiling;
 using HarmonyLib;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D3_EngineTweaks;
 
 /// <summary>What this plugin changes in the game, and the switch for all of it.</summary>
 internal static class Mods
@@ -26,7 +26,7 @@ internal static class Mods
     private static Settings settings;
 
     public static Feature Mirrors { get; private set; }
-    private static Feature frameRate, hiddenBodies, mapSetup, groupedItems, finalOutfits;
+    private static Feature frameRate, hiddenCharacters, mapSetup, groupedItems, finalOutfits;
 
     public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
     {
@@ -40,7 +40,7 @@ internal static class Mods
         }
         Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
         frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
-        hiddenBodies = new Feature("Skip hidden bodies", () => settings.SkipHiddenBodies.Value, HiddenBodies.Install, HiddenBodies.Uninstall);
+        hiddenCharacters = new Feature("Skip hidden characters", () => settings.SkipHiddenCharacters.Value, HiddenCharacters.Install, HiddenCharacters.Uninstall);
         mapSetup = new Feature("Faster map loading", () => settings.FasterMapLoading.Value, MapSetup.Install, () => { });
         groupedItems = new Feature("Faster outfit changes", () => settings.FasterOutfitChanges.Value, GroupedItems.Install, () => { });
         finalOutfits = new Feature("Faster time skip", () => settings.FasterTimeSkip.Value, FinalOutfits.Install, FinalOutfits.Uninstall);
@@ -52,8 +52,7 @@ internal static class Mods
     /// </summary>
     public static bool Update()
     {
-        DebugTools.DepthPriming = On && settings.DepthPriming.Value;
-        bool switched = frameRate.Update(On) | hiddenBodies.Update(On) | mapSetup.Update(On) | groupedItems.Update(On) | finalOutfits.Update(On) | Mirrors.Update(On);
+        bool switched = frameRate.Update(On) | hiddenCharacters.Update(On) | mapSetup.Update(On) | groupedItems.Update(On) | finalOutfits.Update(On) | Mirrors.Update(On);
         DebugTools.StockMirrors = !Mirrors.On;
         DebugTools.Collect();
         if (switched && !On)
@@ -66,7 +65,9 @@ internal static class Mods
         DebugTools.Reset();
         Cameras.TakeFrames();
         MirrorViews.ResetCounts();
-        HiddenBodies.Reset();
+        // If an update of the game removed what it needs, even this would throw.
+        if (hiddenCharacters.Works)
+            HiddenCharacters.Reset();
     }
 
     private static void Install(Feature owner)
@@ -102,6 +103,6 @@ internal static class Mods
     {
         int frames = Math.Max(1, Cameras.TakeFrames());
         return (Mirrors.Works ? $"mirrors: {MirrorViews.Describe(frames)}" : "mirrors: the game's")
-            + (hiddenBodies.Works ? $" | bodies: {HiddenBodies.Describe()}" : " | bodies: the game's");
+            + (hiddenCharacters.Works ? $" | characters: {HiddenCharacters.Describe()}" : " | characters: the game's");
     }
 }

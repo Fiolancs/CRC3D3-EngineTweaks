@@ -1,19 +1,19 @@
 using System;
 using System.Collections.Generic;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 using kk.ik;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace CRC3D_RenderOptimize.Bodies;
+namespace CRC3D3_EngineTweaks.Characters;
 
 /// <summary>
-/// The game does not draw the bodies that it hides, but still poses all of them. This skips their breast physics, IK and twist
-/// bones. The animation goes on, and one that comes back is posed in the same frame. Linked bodies are not checked: only the player and
+/// The game does not draw the characters that it hides, but still poses all of them. This skips their breast physics, IK and twist
+/// bones. The animation goes on, and one that comes back is posed in the same frame. Linked characters are not checked: only the player and
 /// cutscenes link two of them, and then they are so close that the game shows or hides both.
 /// </summary>
-internal static class HiddenBodies
+internal static class HiddenCharacters
 {
     private static readonly AccessTools.FieldRef<FullBodyIKMgr, List<AIKCtrl>> controllers = AccessTools.FieldRefAccess<FullBodyIKMgr, List<AIKCtrl>>("m_cachedIKCtrlList");
     private static readonly AccessTools.FieldRef<FullBodyIKMgr, List<AIKCtrl>> reservedDetaches = AccessTools.FieldRefAccess<FullBodyIKMgr, List<AIKCtrl>>("ReservedDetachList");
@@ -36,11 +36,11 @@ internal static class HiddenBodies
     public static void Install(Feature owner)
     {
         self = owner;
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(NPCOcclusionTargetRunner), "LateUpdate"), postfix: new HarmonyMethod(typeof(HiddenBodies), nameof(AfterVisibilityCheck)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeIK)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(TBody), nameof(TBody.DoAutoTwist)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeTwist)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeBreastReset)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)), prefix: new HarmonyMethod(typeof(HiddenBodies), nameof(BeforeBreastPhysics)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(NPCOcclusionTargetRunner), "LateUpdate"), postfix: new HarmonyMethod(typeof(HiddenCharacters), nameof(AfterVisibilityCheck)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeIK)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(TBody), nameof(TBody.DoAutoTwist)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeTwist)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastReset)));
+        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastPhysics)));
         RenderPipelineManager.beginContextRendering += CountUnposed;
     }
 

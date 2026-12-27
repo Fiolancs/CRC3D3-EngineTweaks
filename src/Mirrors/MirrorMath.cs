@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>What one viewer sees, directly or through mirrors, limited to a part of the screen.</summary>
 internal struct MirrorView

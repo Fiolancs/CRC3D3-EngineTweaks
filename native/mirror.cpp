@@ -24,8 +24,8 @@ using Microsoft::WRL::ComPtr;
 namespace
 {
 constexpr int RingSize = 4096, MaxNames = 1024;
-// Same as in Native.cs. The time events are for clock 0, those of the next one follow, two for each.
-constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, BeginFrameEvent = 19997, EndFrameEvent = 19998, EndNameEvent = 19999, BeginNameEvent = 20000;
+// Same as in GpuTimer.cs, PixelCounter.cs and DebugTools.cs. The time events are for clock 0, those of the next one follow, two for each.
+constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, CollectCountsEvent = 19996, BeginFrameEvent = 19997, EndFrameEvent = 19998, EndNameEvent = 19999, BeginNameEvent = 20000;
 
 // Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
 // whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
@@ -361,11 +361,10 @@ void __stdcall OnMirrorEvent(int id)
         if (id % 2)
             CloseTimer(context.Get(), clock);
         else
-        {
             OpenTimer(context.Get(), clock);
-            counters.Collect(context.Get());
-        }
     }
+    else if (id == CollectCountsEvent)
+        counters.Collect(context.Get());
     else if (id == BeginFrameEvent)
         regions.BeginFrame(context.Get());
     else if (id == EndFrameEvent)
@@ -386,7 +385,7 @@ void __stdcall OnMirrorEvent(int id)
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 21; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 1; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.

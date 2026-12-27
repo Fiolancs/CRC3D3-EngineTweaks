@@ -1,11 +1,10 @@
 using BepInEx.Configuration;
-using CRC3D_RenderOptimize.Common;
-using CRC3D_RenderOptimize.Mirrors;
+using CRC3D3_EngineTweaks.Mirrors;
 using CrcMove;
 using CrcMove.Controller;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D3_EngineTweaks;
 
 /// <summary>Settings and live counts. Disabled while closed, so OnGUI costs nothing then.</summary>
 internal sealed class ConfigWindow : MonoBehaviour
@@ -97,7 +96,7 @@ internal sealed class ConfigWindow : MonoBehaviour
             shrink = false;
             area.height = 0;
         }
-        area = GUILayout.Window(0x43524333, area, Draw, $"Render Optimize ({settings.WindowKey.Value} closes)");
+        area = GUILayout.Window(0x43524333, area, Draw, $"Engine Tweaks ({settings.WindowKey.Value} closes)");
     }
 
     private void Draw(int id)
@@ -119,7 +118,7 @@ internal sealed class ConfigWindow : MonoBehaviour
     {
         GUILayout.Space(8);
         Toggle(settings.UncappedFrameRate, "Uncapped frame rate (with vertical sync off)");
-        Toggle(settings.SkipHiddenBodies, "Skip IK and breast physics of hidden characters");
+        Toggle(settings.SkipHiddenCharacters, "Skip IK and breast physics of hidden characters");
         Toggle(settings.FasterMapLoading, "Faster map loading (from the next load on)");
         Toggle(settings.FasterOutfitChanges, "Faster outfit changes");
         Toggle(settings.FasterTimeSkip, "Faster time skip (only the last outfits)");
@@ -127,12 +126,10 @@ internal sealed class ConfigWindow : MonoBehaviour
         bool open = settings.Mirrors.Value;
         Toggle(settings.Mirrors, "<b>Change how mirrors are rendered</b>");
         if (Mods.Mirrors.Problem != null)
-            GUILayout.Label($"Could not run and is off, see the BepInEx log. {settings.KillKey.Value} twice tries again.");
+            GUILayout.Label("Could not run and is off, see the BepInEx log. Switch it off and on to try again.");
         if (open)
         {
             Row("Mirrors in view", $"{MirrorViews.InView.All}, {MirrorViews.InView.Hidden} hidden");
-            if (DebugTools.On)
-                Row("GPU time", $"{GpuTimer.Mirrors.Average:0.00} ms");
             int distance = InTens(mirrorDistance);
             DrawRecursion();
             mirrorDepth = Slider("Mirrors in mirrors", $"{mirrorDepth:0} deep", mirrorDepth, 0, 31);
@@ -140,8 +137,6 @@ internal sealed class ConfigWindow : MonoBehaviour
             mirrorDistance = Slider("Reflected distance", distance == 0 ? "game's" : $"{distance} m", mirrorDistance, 0, 1000);
             reflectivity = Slider("Reflectivity", $"{reflectivity:0.00}", reflectivity, 0, 1);
             hideDelay = Slider("Hide after", $"{hideDelay:0.00} s", hideDelay, 0, 2);
-            if (DebugTools.On)
-                Toggle(settings.DepthPriming, "Experiment: depth priming");
         }
         SaveSliders();
     }

@@ -2,7 +2,7 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>Finds what an update of the game or of Unity may have removed. Fails at once then, and says what is missing.</summary>
 internal static class Require

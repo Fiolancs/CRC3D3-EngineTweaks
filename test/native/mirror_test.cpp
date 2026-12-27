@@ -334,7 +334,7 @@ int main(int count_, char**)
         auto step = [&](const Surface& q, int s, const float* c, int d = 1, void* view = nullptr, long long key = 0) { event(draw(q, M, c, s, d, key ? counter : -1, key, view, s == Restore ? reflectivity : 1)); };
         const float fill[4] = {1, 1, 0, 1}, blue[4] = {0, 0, 1, 1};
         const UINT boundStride = 16, boundOffset = 8; ctx->IASetVertexBuffers(0, 1, bound.GetAddressOf(), &boundStride, &boundOffset); ctx->IASetIndexBuffer(bound.Get(), DXGI_FORMAT_R32_UINT, 4);
-        event(10000);
+        event(10000); event(19996);
         step(glass, Count, fill, 0, nullptr, 1000 + run); step(glass, Mark, black, 1, nullptr, run + 1); step(glass, Clear, fill);
         ComPtr<ID3D11VertexShader> v2; ComPtr<ID3D11RasterizerState> r2; ComPtr<ID3D11DepthStencilState> d2; ComPtr<ID3D11Buffer> b2; ComPtr<ID3D11ShaderResourceView> srv0; UINT ref, one = 1; D3D11_VIEWPORT p2{}; ctx->VSGetShader(&v2, nullptr, nullptr); ctx->RSGetState(&r2); ctx->OMGetDepthStencilState(&d2, &ref); ctx->VSGetConstantBuffers(0, 1, &b2); ctx->RSGetViewports(&one, &p2);
         Expect(v2 == vs && r2 == rs && d2 == normal && b2 == cb && ref == 0x80 && p2.Width == W, "state survives");
@@ -437,6 +437,7 @@ int main(int count_, char**)
         time(1, &ms); time(0, &ms);
     }
     long long key; int pixels, counted = 0, off = 0;
+    event(19996);
     while (takeCount(counter, &key, &pixels)) { counted++; const long least = expected[key], most = least + extra[key]; off += pixels < least - least / 1000 - 2 || pixels > most + most / 1000 + 2; }
     // The same draw twice, once before the counts are forgotten and once after. Only the second may arrive. Another
     // counter with the same key keeps its own.
@@ -448,7 +449,7 @@ int main(int count_, char**)
         const float all[4][4] = {{-1, -1, .5f, 1}, {1, -1, .5f, 1}, {1, 1, .5f, 1}, {-1, 1, .5f, 1}}, none[4]{}, one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         auto countAll = [&](int c, long long k) { event(draw(SurfaceOf(all), one, none, Count, 0, c, k, nullptr, 1)); };
         countAll(counter, 5001); countAll(second, 5001); forget(counter); countAll(counter, 5002); countAll(second, 5003); countAll(99, 5004); ctx->Flush(); const auto from = std::chrono::steady_clock::now();
-        while ((!after || others < 2) && std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) { event(10000); event(10001); ctx->Flush(); while (takeCount(counter, &key, &pixels)) { before += key == 5001; after += key == 5002 && pixels == 64 * 64; mixed += key != 5002; } while (takeCount(second, &key, &pixels)) { const bool own = (key == 5001 || key == 5003) && pixels == 64 * 64; others += own; mixed += !own; } }
+        while ((!after || others < 2) && std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) { event(19996); ctx->Flush(); while (takeCount(counter, &key, &pixels)) { before += key == 5001; after += key == 5002 && pixels == 64 * 64; mixed += key != 5002; } while (takeCount(second, &key, &pixels)) { const bool own = (key == 5001 || key == 5003) && pixels == 64 * 64; others += own; mixed += !own; } }
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
     }
     printf("forgotten counts: %d arrived, new ones: %d, of another counter: %d, mixed up: %d\n", before, after, others, mixed); Expect(!before && after == 1 && others == 2 && !mixed && !takeCount(99, &key, &pixels), "forget");

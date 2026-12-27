@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using Unity.Profiling;
 
-namespace CRC3D_RenderOptimize.Profiling;
+namespace CRC3D3_EngineTweaks.Profiling;
 
 /// <summary>Unity's own counters, such as draw calls. Which of them a released game has is only known when it runs.</summary>
 internal static class EngineCounters

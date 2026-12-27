@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The game's DLLs without their code. They are made from the game's files, so their repo is private.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/CRC3D3-GameLibs
+          ssh-key: ${{ secrets.GAMELIBS_DEPLOY_KEY }}
+          path: gamelibs
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Check that the tag is the version
+        run: |
+          $version = dotnet msbuild src/CRC3D3-EngineTweaks.csproj -getProperty:Version
+          if ($env:TAG -ne "v$version") { throw "The tag is $env:TAG, but the version is $version." }
+
+      - name: Build the native DLL
+        shell: cmd
+        run: native\build.cmd
+
+      - name: Build the plugin
+        run: dotnet build CRC3D3-EngineTweaks.slnx -c Release "-p:ManagedDir=$PWD\gamelibs\lib"
+
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory EngineTweaks
+          Copy-Item bin/Release/netstandard2.1/CRC3D3_EngineTweaks.dll, bin/Release/netstandard2.1/CRC3D_Mirrors.dll, LICENSE EngineTweaks -ErrorAction Stop
+          Compress-Archive EngineTweaks "CRC3D3-EngineTweaks-$env:TAG.zip"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:TAG "CRC3D3-EngineTweaks-$env:TAG.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes

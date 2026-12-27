@@ -2,7 +2,7 @@ using System;
 using BepInEx.Logging;
 using HarmonyLib;
 
-namespace CRC3D_RenderOptimize.Common;
+namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
 /// One modification of the game that is switched on and off on its own. Off means that it has no patches and has

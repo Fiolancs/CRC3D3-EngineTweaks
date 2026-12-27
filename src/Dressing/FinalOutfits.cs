@@ -4,11 +4,11 @@ using System.Collections.Generic;
 using CRC;
 using CRC.SNS;
 using CRC.Status;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 using Outfit = (CRC.Status.PresetItem Preset, MaidPreset.ApplyTargetType Covers);
 
-namespace CRC3D_RenderOptimize.Dressing;
+namespace CRC3D3_EngineTweaks.Dressing;
 
 /// <summary>
 /// When time is skipped, the game dresses the working characters for each time of the day in between, one after another. This only

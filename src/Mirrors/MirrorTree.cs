@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
-namespace CRC3D_RenderOptimize.Mirrors;
+namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>A mirror as it appears in one view. The same mirror can appear in several.</summary>
 internal sealed class MirrorNode

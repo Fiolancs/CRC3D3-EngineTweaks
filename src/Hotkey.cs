@@ -2,11 +2,11 @@ using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using CRC3D_RenderOptimize.Common;
-using CRC3D_RenderOptimize.Profiling;
+using CRC3D3_EngineTweaks.Common;
+using CRC3D3_EngineTweaks.Profiling;
 using UnityEngine;
 
-namespace CRC3D_RenderOptimize;
+namespace CRC3D3_EngineTweaks;
 
 /// <summary>Hotkeys, the periodic log line and the on-screen message, on an object of their own.</summary>
 internal sealed class Hotkey : MonoBehaviour
@@ -33,18 +33,18 @@ internal sealed class Hotkey : MonoBehaviour
     {
         if (instance != null)
             return;
-        GameObject owner = new("CRC3D_RenderOptimize") { hideFlags = HideFlags.HideAndDontSave };
+        GameObject owner = new("CRC3D3_EngineTweaks") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(owner);
         instance = owner.AddComponent<Hotkey>();
         instance.toast = owner.AddComponent<Toast>();
         instance.window = ConfigWindow.Create(owner, settings);
         instance.lastLog = Time.unscaledTime;
-        log.LogInfo($"Hotkeys ready: {settings.WindowKey.Value} settings window, {settings.KillKey.Value} all modifications off / on");
+        log.LogInfo($"Hotkeys: settings window: {settings.WindowKey.Value}, all modifications off / on: {settings.KillKey.Value}");
     }
 
     private void Update()
     {
-        using DebugTools.Zone zone = new("RenderOptimize.Update");
+        using DebugTools.Zone zone = new("EngineTweaks.Update");
         if (IsPressed(settings.WindowKey.Value))
             window.Toggle();
         if (IsPressed(settings.KillKey.Value))
@@ -94,7 +94,7 @@ internal sealed class Hotkey : MonoBehaviour
 
     // Not KeyboardShortcut.IsDown: it ignores the shortcut while any other key, such as WASD, is held.
     private static bool IsPressed(KeyboardShortcut key) =>
-        UnityInput.Current.GetKeyDown(key.MainKey) && key.Modifiers.All(UnityInput.Current.GetKey);
+        key.MainKey != KeyCode.None && UnityInput.Current.GetKeyDown(key.MainKey) && key.Modifiers.All(UnityInput.Current.GetKey);
 }
 
 // Separate component so that OnGUI only runs while a message is showing.

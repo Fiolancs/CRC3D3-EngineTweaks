@@ -1,13 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using CRC3D_RenderOptimize.Common;
+using CRC3D3_EngineTweaks.Common;
 using CrcMove;
 using CrcMove.Event;
 using HarmonyLib;
 using Script;
 
-namespace CRC3D_RenderOptimize.Loading;
+namespace CRC3D3_EngineTweaks.Loading;
 
 /// <summary>
 /// After the game has created its map, it sets up over a hundred places one after another. It waits a frame for each, and in each for
