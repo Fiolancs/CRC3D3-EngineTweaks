@@ -1,19 +1,17 @@
 // Draws a mirror's mesh into the render target that Unity has bound, to limit a reflection to it.
 //
 // Main thread:   MirrorDraw stores what to draw and returns the event ID that draws it.
-// Render thread: OnMirrorEvent, called by Unity through CommandBuffer.IssuePluginEvent.
+// Render thread: OnMirrorEvent, called by Unity through CommandBuffer.IssuePluginEvent or IssuePluginEventAndData.
 //
-// Also counts visible pixels, see counter.h, measures GPU time, see regions.h, and names parts of the frame for RenderDoc.
+// Also counts visible pixels, see counter.h, and measures GPU time.
 #define NOMINMAX
-#include <d3d11_1.h>
+#include <d3d11.h>
 #include <wrl/client.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <string>
 #include <vector>
 #include "counter.h"
-#include "regions.h"
 #include "mirror_vertex.h"
 #include "mirror_pixel.h"
 #include "mirror_surface.h"
@@ -23,9 +21,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-constexpr int RingSize = 4096, MaxNames = 1024;
-// Same as in GpuTimer.cs, PixelCounter.cs and DebugTools.cs. The time events are for clock 0, those of the next one follow, two for each.
-constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, CollectCountsEvent = 19996, BeginFrameEvent = 19997, EndFrameEvent = 19998, EndNameEvent = 19999, BeginNameEvent = 20000;
+constexpr int RingSize = 4096;
+// Same as in GpuTimer.cs and PixelCounter.cs. The time events are for clock 0, those of the next one follow, two for each.
+constexpr int BeginTimeEvent = 10000, EndTimeEvent = 10001, ClockCount = 2, CollectCountsEvent = 19996;
 
 // Depth: how many mirrors a view is seen through, 0 for the main camera's. Each has a stencil value of its own, the
 // whole byte. The pixels of a mirror are ours: whatever value something behind it has left there is not kept.
@@ -67,10 +65,6 @@ Timer timers[64]; // a few a frame, read a few frames late
 Timer* openTimers[ClockCount];
 
 PixelCounters counters;
-RegionTimes<MaxNames> regions;
-
-std::wstring names[MaxNames]; // never changed once nameCount includes them
-std::atomic<int> nameCount{0};
 
 std::atomic<int> lastError{0}, timed[ClockCount]; // error: line of the failing call
 std::atomic<float> gpuMs[ClockCount];
@@ -101,7 +95,6 @@ bool CreateDeviceObjects(ID3D11Device* newDevice)
     device = newDevice;
     for (auto& timer : openTimers)
         timer = nullptr;
-    regions.Reset();
     TRY(device->CreateVertexShader(g_mirror_vertex, sizeof g_mirror_vertex, nullptr, &vertexShader));
     const D3D11_INPUT_ELEMENT_DESC position{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0};
     TRY(device->CreateInputLayout(&position, 1, g_mirror_vertex, sizeof g_mirror_vertex, &inputLayout));
@@ -337,19 +330,8 @@ void OpenTimer(ID3D11DeviceContext* context, int clock)
     }
 }
 
-// Only a tool like RenderDoc sees these. name -1: the end of the last one that is still open.
-void Name(ID3D11DeviceContext* context, int name)
-{
-    ComPtr<ID3DUserDefinedAnnotation> annotation;
-    if (FAILED(context->QueryInterface(IID_PPV_ARGS(&annotation))))
-        return;
-    if (name < 0)
-        annotation->EndEvent();
-    else
-        annotation->BeginEvent(names[name].c_str());
-}
-
-void __stdcall OnMirrorEvent(int id)
+// The second one is only there with IssuePluginEventAndData, and never used.
+void __stdcall OnMirrorEvent(int id, void*)
 {
     if (!device)
         return;
@@ -365,27 +347,13 @@ void __stdcall OnMirrorEvent(int id)
     }
     else if (id == CollectCountsEvent)
         counters.Collect(context.Get());
-    else if (id == BeginFrameEvent)
-        regions.BeginFrame(context.Get());
-    else if (id == EndFrameEvent)
-        regions.EndFrame(context.Get());
-    else if (id == EndNameEvent)
-    {
-        regions.End(context.Get());
-        Name(context.Get(), -1);
-    }
-    else if (id >= BeginNameEvent && id < BeginNameEvent + nameCount)
-    {
-        Name(context.Get(), id - BeginNameEvent);
-        regions.Begin(context.Get(), id - BeginNameEvent);
-    }
     else if (id >= 0 && id < RingSize)
         Draw(context.Get(), ring[id]);
 }
 }
 
 EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 1; } // same as in Native.cs
+EXPORT int MirrorGetVersion() { return 2; } // same as in Native.cs
 EXPORT int MirrorTakeError() { return lastError.exchange(0); }
 
 // Any texture of the device will do. Only creates objects, which D3D11 allows on every thread.
@@ -497,25 +465,3 @@ EXPORT int MirrorTakeTime(int clock, float* ms)
     *ms = gpuMs[clock].exchange(0);
     return timed[clock].exchange(0);
 }
-
-// Returns the event ID that opens a region with this name in RenderDoc, or 0 if there are too many. EndNameEvent closes it.
-EXPORT int MirrorAddName(const wchar_t* name)
-{
-    const int index = nameCount;
-    if (index == MaxNames)
-        return 0;
-    names[index] = name;
-    nameCount = index + 1;
-    return BeginNameEvent + index;
-}
-
-// GPU time of all regions with the name of this event ID since the last call, and how many there were. Only measured
-// between BeginFrameEvent and EndFrameEvent.
-EXPORT int MirrorTakeRegionTime(int id, float* ms)
-{
-    *ms = 0;
-    return id >= BeginNameEvent && id < BeginNameEvent + nameCount ? regions.Take(id - BeginNameEvent, ms) : 0;
-}
-
-// Frames without region times since the last call.
-EXPORT int MirrorTakeLostFrames() { return regions.TakeLost(); }

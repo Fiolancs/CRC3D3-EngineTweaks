@@ -27,7 +27,7 @@ internal static class MapLoading
     public static void Install(Harmony harmony)
     {
         patches = harmony;
-        load = CpuTimes.Add("Game.GameResource.LoadAsset", CpuTimes.Kind.Script);
+        load = CpuTimes.Add("CRC3D3.GameResource.LoadAsset", CpuTimes.Kind.Script);
         create = CpuTimes.Add("Unity.Object.Instantiate", CpuTimes.Kind.Script);
         // The map itself, and its elevators.
         Patch(AccessTools.EnumeratorMoveNext(Require.Method(typeof(MoveBGManager), "NewSetupBG")));
@@ -57,7 +57,7 @@ internal static class MapLoading
     // The same as GameResource.Instantiate.
     private static GameObject Instantiate(string fileName, Transform parent, bool instantiateInWorldSpace, Action<GameObject> sourceLoadCallBack)
     {
-        DebugTools.BeginZone($"Game.GameResource.Instantiate, {fileName}");
+        DebugTools.BeginZone($"CRC3D3.GameResource.Instantiate, {fileName}");
         try
         {
             GameObject prefab = Measure(load, () => GameResource.LoadAsset<GameObject>(fileName));

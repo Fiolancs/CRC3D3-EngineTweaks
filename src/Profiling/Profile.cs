@@ -20,7 +20,7 @@ namespace CRC3D3_EngineTweaks.Profiling;
 internal static class Profile
 {
     private const double Smallest = 0.02; // ms a frame, less is left out
-    private const int MostRegions = 25, MostScripts = 20, MostParts = 15;
+    private const int MostScripts = 20, MostParts = 15;
 
     public static bool On { get; private set; }
 
@@ -124,7 +124,6 @@ internal static class Profile
         {
             string ours = DebugTools.StockMirrors ? "" : $" | our mirrors: GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {StencilMirror.CpuTime / frames:0.00} ms/frame";
             Write("main camera", DebugTools.Describe(frames) + ours);
-            WriteGpu(frames);
         }
         WriteCpu(frames);
         Write("rooms", RoomChanges.Take());
@@ -137,22 +136,6 @@ internal static class Profile
             return;
         CpuTimes.Reset();
         EngineCounters.Reset();
-        DebugTools.TakeRegions(out _);
-        GpuSteps.Install();
-    }
-
-    private static void WriteGpu(int frames)
-    {
-        List<(string Name, float Ms, int Count)> regions = DebugTools.TakeRegions(out int lost);
-        // Regions are inside a camera, and cameras are not inside each other.
-        ILookup<bool, (string Name, double Ms, int Count)> byCamera = regions.Select(region => (region.Name, (double)region.Ms, region.Count))
-            .OrderByDescending(region => region.Item2).ToLookup(region => region.Name.StartsWith(DebugTools.CameraName, StringComparison.Ordinal));
-        // The main camera has its own line.
-        if (byCamera[true].Count() > 1)
-            Write("GPU, cameras", Table(byCamera[true], frames, MostRegions));
-        ILookup<bool, (string Name, double Ms, int Count)> byOwner = byCamera[false].ToLookup(region => IsOurs(region.Name));
-        Write($"GPU, parts of the cameras{(lost > 0 ? $", {lost} of {frames} frames could not be measured" : "")}", Table(byOwner[false], frames, MostRegions));
-        Write("GPU, EngineTweaks", Table(byOwner[true], frames, MostRegions));
     }
 
     private static void WriteCpu(int frames)

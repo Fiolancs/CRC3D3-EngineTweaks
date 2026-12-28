@@ -60,6 +60,7 @@ internal static unsafe class StencilMirror
     private static readonly int[] viewDependent = [occlusionCut, faceOverdraw, hairMask];
     private static readonly float[] mainValues = new float[viewDependent.Length]; // of these, to be put back
     private static bool mainHidden;
+    private static int openNames; // of the commands that have run, for after an error
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
 
     /// <summary>Mirrors in the main camera's view, to count how much of each can be seen. Those that are drawn are counted then.</summary>
@@ -326,6 +327,7 @@ internal static unsafe class StencilMirror
                 Fail(exception.ToString());
                 // Some of the commands may have run already, so all that they could have changed is put back.
                 commands.Clear();
+                DebugTools.EndOpen(commands, openNames);
                 commands.DisableScissorRect();
                 commands.SetGlobalDepthBias(0, 0);
             }
@@ -473,7 +475,7 @@ internal static unsafe class StencilMirror
         {
             if (!mirror.Drawn)
                 continue;
-            if (DebugTools.On)
+            if (DebugTools.HasNames)
                 DebugTools.Begin(commands, $"EngineTweaks.Mirrors.View {mirror.Mirror.name}, {mirror.Depth} deep");
             if (count > 1)
                 DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Mark, mirror.Depth, default, mirror.Key);
@@ -490,7 +492,7 @@ internal static unsafe class StencilMirror
         ref RenderingData data = ref node.Data;
         ScriptableRenderer renderer = data.cameraData.renderer;
         RendererParts parts = RendererParts.Of(renderer);
-        DebugTools.Begin(commands, "EngineTweaks.Mirrors.OpaqueAndSky"); // before the view, which flips the triangles
+        DebugTools.Begin(commands, "EngineTweaks.Mirrors.OpaqueAndSky");
         SetView(commands, renderer, node);
         commands.SetGlobalVector(passData, new Vector4(0, 0, 0, 1));
         commands.SetGlobalFloat(alphaToMask, data.cameraData.cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0);
@@ -572,6 +574,7 @@ internal static unsafe class StencilMirror
     {
         context.ExecuteCommandBuffer(commands);
         commands.Clear();
+        openNames = DebugTools.OpenNames;
     }
 
     private static void DrawObjects(ScriptableRenderContext context, MirrorNode node, List<ShaderTagId> tags, SortingCriteria order, FilteringSettings filter)

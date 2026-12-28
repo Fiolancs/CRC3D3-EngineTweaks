@@ -19,7 +19,7 @@ namespace CRC3D3_EngineTweaks.Profiling;
 /// </summary>
 internal static class LoadingZones
 {
-    private const string Startup = "Game.Loading.Startup";
+    private const string Startup = "CRC3D3.Loading.Startup";
     private static Row row;
 
     public static void Install(Harmony harmony)
@@ -47,17 +47,17 @@ internal static class LoadingZones
     // It waits for everything, and then shows the logo.
     private static void AfterStartup(ref IEnumerator __result) => __result = EndStartup(__result);
 
-    private static void AfterMap(ref IEnumerator __result) => __result = Measure(__result, "Game.Loading.Map");
+    private static void AfterMap(ref IEnumerator __result) => __result = Measure(__result, "CRC3D3.Loading.Map");
 
-    private static void AfterTimeOfDay(TimeOfDay.TimeOfDaySection timeOfDay, ref IEnumerator __result) => __result = Measure(__result, $"Game.Loading.TimeOfDay, {timeOfDay}");
+    private static void AfterTimeOfDay(TimeOfDay.TimeOfDaySection timeOfDay, ref IEnumerator __result) => __result = Measure(__result, $"CRC3D3.Loading.TimeOfDay, {timeOfDay}");
 
-    private static void AfterSetupScript(ref IEnumerator __result) => __result = Measure(__result, "Game.Loading.SetupScript");
+    private static void AfterSetupScript(ref IEnumerator __result) => __result = Measure(__result, "CRC3D3.Loading.SetupScript");
 
-    private static void AfterWorkMaids(ref IEnumerator __result) => __result = Measure(__result, "Game.Loading.WorkingCharacters");
+    private static void AfterWorkMaids(ref IEnumerator __result) => __result = Measure(__result, "CRC3D3.Loading.WorkingCharacters");
 
-    private static void AfterFreeTimeMaids(ref IEnumerator __result) => __result = Measure(__result, "Game.Loading.FreeTimeCharacters");
+    private static void AfterFreeTimeMaids(ref IEnumerator __result) => __result = Measure(__result, "CRC3D3.Loading.FreeTimeCharacters");
 
-    private static void BeforeScene(string sceneName, out string __state) => row.Begin(__state = $"Game.Loading.Scene, {sceneName.ToLowerInvariant()}");
+    private static void BeforeScene(string sceneName, out string __state) => row.Begin(__state = $"CRC3D3.Loading.Scene, {sceneName.ToLowerInvariant()}");
 
     // The game refuses to load two at a time, and throws if there is no such scene.
     private static void AfterScene(AsyncOperation __result, string __state)

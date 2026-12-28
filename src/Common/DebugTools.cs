@@ -1,63 +1,44 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.InteropServices;
+using BepInEx;
+using BepInEx.Bootstrap;
 using HarmonyLib;
-using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-using UnityEngine.Rendering.Universal.Internal;
 
 namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
-/// Names every camera and pass of the frame for RenderDoc, puts our own work into Tracy if that plugin is there, and
-/// measures the main camera, and every region for Profile. Also for the stock game, to compare with. The game was built without URP's own names.
+/// Names our own work in RenderDoc and puts it into Tracy, through their plugins, if they are there. Also measures the main
+/// camera and the game's own mirrors for the log, also for the stock game, to compare with.
 ///
 /// Decided once, when the game starts. When off, nothing is patched, and the calls here return at once.
 /// </summary>
 internal static class DebugTools
 {
+    /// <summary>The IDs of the two plugins. They have to load before ours.</summary>
+    public const string TracyPlugin = "fiolancs.crc3d3.tracy", RenderDocPlugin = "fiolancs.crc3d3.renderdoc";
+
     private const int TracyVersion = 3; // of its TracyApi
-    private const int BeginFrameEvent = 19997, EndFrameEvent = 19998, EndNameEvent = 19999; // same as in mirror.cpp
+    private const int RenderDocVersion = 1; // of its RenderDoc class
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
-    private delegate int AddNameFunction(string name);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int TakeRegionTimeFunction(int id, out float ms);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void RenderEventFunction(int frameEvent);
-
-    // Kept for good: recorded commands point at it.
-    private static readonly RenderEventFunction onRenderThread = OnRenderThread;
-    private static readonly Dictionary<string, int> names = [];
-    private static readonly Dictionary<(Type Pass, RenderPassEvent Event, bool Main), string> passNames = [];
     private static readonly Stopwatch mainCpu = new(), stockMirrorCpu = new();
-    private static AddNameFunction addName;
-    private static FieldInfo outlineQueue; // whether an outline pass is for opaque or transparent objects
     private static Action<string> beginZone; // null: no Tracy
     private static Action endZone;
     private static Action<CommandBuffer, string> beginGpuZone;
     private static Action<CommandBuffer> endGpuZone;
     private static Action<string, double> plot;
-    private static TakeRegionTimeFunction takeRegionTime;
-    private static Native.GetIntFunction takeLostFrames;
-    private static bool ready, inMain; // ready: the DLL can take events. Only changes between frames, so that every begin gets its end
+    private static Func<bool> hasRenderDoc; // null: its plugin is not installed
+    private static Action<CommandBuffer, string> beginRegion;
+    private static Action<CommandBuffer> endRegion;
     private static bool? hasRenderPasses;
-    private static bool flipped; // the triangles of the camera that is being rendered
-    private static int otherName;
-    private static IntPtr renderThreadEvent; // null: not measured
-    private static bool renderThreadOpen; // only used on the render thread
     private static Zone mainZone;
-
-    /// <summary>What the name of every camera's region starts with.</summary>
-    public const string CameraName = "Unity.Camera ";
 
     public static bool On { get; private set; }
     public static bool HasTracy => beginZone != null;
+    /// <summary>Someone sees the names that are given to Begin.</summary>
+    public static bool HasNames => beginGpuZone != null || hasRenderDoc?.Invoke() == true;
     /// <summary>The game draws its mirrors itself, so their time is measured here.</summary>
     public static bool StockMirrors;
 
@@ -66,24 +47,15 @@ internal static class DebugTools
         try
         {
             Native.Open(folder);
-            addName = Native.Load<AddNameFunction>("MirrorAddName");
-            otherName = addName("(other)");
-            outlineQueue = AccessTools.Field(AccessTools.Inner(typeof(OutlineRenderObjectsFeature), "OutlinePass"), "m_queueType") ?? throw new MissingFieldException("OutlinePass", "m_queueType");
             // Not our plugin's ID, because these patches stay when all modifications are off.
             Harmony harmony = new($"debug.{id}");
-            harmony.Patch(Require.Method(typeof(ScriptableRenderer), "ExecuteRenderPass"),
-                prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforePass)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterPass)));
             harmony.Patch(Require.Method(typeof(UniversalRenderPipeline), "RenderSingleCamera",
                 typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType()),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeCamera)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterCamera)));
             harmony.Patch(Require.Method(typeof(Mirror_2DandOculus), "Reflection"),
                 prefix: new HarmonyMethod(typeof(DebugTools), nameof(BeforeReflection)), finalizer: new HarmonyMethod(typeof(DebugTools), nameof(AfterReflection)));
-            takeRegionTime = Native.Load<TakeRegionTimeFunction>("MirrorTakeRegionTime");
-            takeLostFrames = Native.Load<Native.GetIntFunction>("MirrorTakeLostFrames");
-            RenderPipelineManager.beginContextRendering += (context, _) => IssueFrame(context, BeginFrameEvent);
             RenderPipelineManager.endContextRendering += (context, _) =>
             {
-                IssueFrame(context, EndFrameEvent);
                 using Zone zone = new("EngineTweaks.Profiling.Submit");
                 context.Submit(); // nothing else comes after the last camera
             };
@@ -91,16 +63,36 @@ internal static class DebugTools
         }
         catch (Exception exception)
         {
-            Feature.Log.LogError($"No names for RenderDoc and no times: {exception}");
+            Feature.Log.LogError($"No times of the cameras: {exception}");
         }
         ConnectTracy();
         Feature.Log.LogInfo($"Profiling: {(On ? "on" : "failed")}, Tracy {(beginZone != null ? "found" : "not used")}. This costs some time in every frame");
     }
 
+    // Null without the plugin. Not AccessTools.TypeByName: it searches every DLL, and logs a warning if there is no such type.
+    private static Type ApiOf(string plugin, string type) =>
+        Chainloader.PluginInfos.TryGetValue(plugin, out PluginInfo info) ? info.Instance.GetType().Assembly.GetType(type) : null;
+
+    /// <summary>Whether there is a profile or not. Only by name, like Tracy: this plugin has to build and run without it.</summary>
+    public static void ConnectRenderDoc()
+    {
+        if (ApiOf(RenderDocPlugin, "CRC3D3_RenderDoc.RenderDoc") is not { } api)
+            return;
+        object version = AccessTools.Field(api, "Version")?.GetValue(null);
+        if (version is not RenderDocVersion)
+        {
+            Feature.Log.LogWarning($"No names in RenderDoc: the interface of its plugin has version {version ?? "unknown"}, and we need {RenderDocVersion}");
+            return;
+        }
+        beginRegion = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Require.Method(api, "Begin"));
+        endRegion = AccessTools.MethodDelegate<Action<CommandBuffer>>(Require.Method(api, "End"));
+        hasRenderDoc = AccessTools.MethodDelegate<Func<bool>>(Require.Method(api, "get_Available"));
+    }
+
     // Only by name: this plugin has to build and run without Tracy.
     private static void ConnectTracy()
     {
-        if (AccessTools.TypeByName("CRC3D3_Tracy.TracyApi") is not { } api)
+        if (ApiOf(TracyPlugin, "CRC3D3_Tracy.TracyApi") is not { } api)
             return;
         object version = AccessTools.Field(api, "Version")?.GetValue(null);
         MethodInfo begin = AccessTools.Method(api, "BeginZone", [typeof(string)]), end = AccessTools.Method(api, "EndZone", []);
@@ -114,7 +106,6 @@ internal static class DebugTools
         beginGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Require.Method(api, "BeginGpuZone"));
         endGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer>>(Require.Method(api, "EndGpuZone"));
         plot = AccessTools.MethodDelegate<Action<string, double>>(Require.Method(api, "Plot"));
-        renderThreadEvent = Marshal.GetFunctionPointerForDelegate(onRenderThread);
     }
 
     // ---- For our own code ----
@@ -128,7 +119,7 @@ internal static class DebugTools
         string assembly = type.Assembly.GetName().Name;
         if (type.Assembly == typeof(DebugTools).Assembly)
             return Ours;
-        return assembly.StartsWith("Unity", StringComparison.Ordinal) ? "Unity." : "Game.";
+        return assembly.StartsWith("Unity", StringComparison.Ordinal) ? "Unity." : "CRC3D3.";
     }
 
     /// <summary>
@@ -189,149 +180,53 @@ internal static class DebugTools
         return found;
     }
 
-    /// <summary>
-    /// Opens a region for RenderDoc. Unity forgets that triangles are flipped after this and End, so set that afterwards.
-    /// </summary>
+    /// <summary>Of the commands recorded so far, how many have a Begin without its End.</summary>
+    public static int OpenNames { get; private set; }
+
+    /// <summary>Names the commands from here to End, in RenderDoc and in Tracy.</summary>
     public static void Begin(CommandBuffer commands, string name)
     {
-        if (!ready)
+        if (!HasNames)
             return;
+        OpenNames++;
         beginGpuZone?.Invoke(commands, name);
-        BeginRegion(commands, name);
+        beginRegion?.Invoke(commands, name);
     }
 
     public static void End(CommandBuffer commands)
     {
-        if (!ready)
+        if (!HasNames)
             return;
-        EndRegion(commands);
+        OpenNames--;
+        endRegion?.Invoke(commands);
         endGpuZone?.Invoke(commands);
     }
 
-    /// <summary>
-    /// The same around what Unity does outside of all cameras. The log has no time of it, because that is only measured
-    /// while the cameras render. Without a name it ends the region.
-    /// </summary>
-    public static void IssueNow(string name)
+    /// <summary>After an error: ends the names that were open when the commands last ran. What was recorded since is lost.</summary>
+    public static void EndOpen(CommandBuffer commands, int open)
     {
-        if (!ready)
-            return;
-        CommandBuffer commands = CommandBufferPool.Get("Debug");
-        if (name != null)
-            Begin(commands, name);
-        else
+        OpenNames = open;
+        for (int i = 0; i < open; i++)
             End(commands);
-        Graphics.ExecuteCommandBuffer(commands);
-        CommandBufferPool.Release(commands);
     }
 
-    private static void BeginRegion(CommandBuffer commands, string name)
-    {
-        if (!ready)
-            return;
-        if (!names.TryGetValue(name, out int id))
-            names[name] = id = addName(name);
-        commands.IssuePluginEvent(Native.RenderEvent, id != 0 ? id : otherName);
-    }
-
-    private static void EndRegion(CommandBuffer commands)
-    {
-        if (ready)
-            commands.IssuePluginEvent(Native.RenderEvent, EndNameEvent);
-    }
-
-    // ---- The game's cameras and passes ----
-
-    // Without a name it ends the region. Cameras have no zone of ours in Tracy: its plugin has one for each, so that all
-    // plugins that measure something share it.
-    private static void Issue(ScriptableRenderContext context, string name, bool isCamera = false, GpuTimer timer = null)
-    {
-        CommandBuffer commands = CommandBufferPool.Get("Debug");
-        if (name != null && isCamera)
-            BeginRegion(commands, name);
-        else if (name != null)
-            Begin(commands, name);
-        timer?.Mark(commands, name != null);
-        if (name == null && isCamera)
-            EndRegion(commands);
-        else if (name == null)
-            End(commands);
-        if (flipped)
-            commands.SetInvertCulling(true);
-        context.ExecuteCommandBuffer(commands);
-        CommandBufferPool.Release(commands);
-    }
-
-    private static void IssueFrame(ScriptableRenderContext context, int frameEvent)
-    {
-        if (!ready)
-            return;
-        CommandBuffer commands = CommandBufferPool.Get("Debug");
-        commands.IssuePluginEvent(Native.RenderEvent, frameEvent);
-        if (renderThreadEvent != IntPtr.Zero)
-            commands.IssuePluginEvent(renderThreadEvent, frameEvent);
-        context.ExecuteCommandBuffer(commands);
-        CommandBufferPool.Release(commands);
-    }
-
-    // Between two of these zones the render thread draws the UI, shows the image, or has nothing to do.
-    private static void OnRenderThread(int frameEvent)
-    {
-        // Without an end when the game's code threw in between.
-        if (renderThreadOpen)
-            EndZone();
-        renderThreadOpen = frameEvent == BeginFrameEvent;
-        if (renderThreadOpen)
-            BeginZone("EngineTweaks.RenderThread.Frame");
-    }
-
-    private static void BeforePass(ScriptableRenderContext context, ScriptableRenderPass renderPass)
-    {
-        (Type, RenderPassEvent, bool) key = (renderPass.GetType(), renderPass.renderPassEvent, inMain);
-        if (!passNames.TryGetValue(key, out string name))
-            passNames[key] = name = $"{NameOf(renderPass)}{(inMain ? "" : ", other camera")}";
-        Issue(context, name);
-    }
-
-    // The type's name, and which one it is if a camera has several of that type.
-    private static string NameOf(ScriptableRenderPass renderPass)
-    {
-        Type type = renderPass.GetType();
-        // Unity's template for a new feature calls its pass that, and the game has many of them.
-        string name = OwnerOf(type) + (type.Name == "CustomRenderPass" ? type.DeclaringType.Name : type.Name);
-        return renderPass switch
-        {
-            DrawObjectsPass => name + (renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingTransparents ? ", Opaques" : ", Transparents"),
-            CopyDepthPass when renderPass.renderPassEvent < RenderPassEvent.BeforeRenderingOpaques => $"{name}, Decals",
-            _ when type.DeclaringType == typeof(OutlineRenderObjectsFeature) => $"{name}, {outlineQueue.GetValue(renderPass)}s",
-            _ => name,
-        };
-    }
-
-    private static void AfterPass(ScriptableRenderContext context) => Issue(context, null);
+    // ---- The game's cameras ----
 
     private static void BeforeCamera(ScriptableRenderContext context, ref CameraData cameraData)
     {
-        bool main = inMain = Cameras.IsMain(cameraData.camera);
-        if (main)
-        {
-            mainCpu.Start();
-            mainZone = new Zone("Unity.RenderSingleCamera, main camera");
-        }
-        // The game flips the triangles for a whole camera when it renders a reflection.
-        flipped = !main && GL.invertCulling;
-        Issue(context, CameraName + cameraData.camera.name, true, main ? GpuTimer.MainCamera : null);
+        if (!Cameras.IsMain(cameraData.camera))
+            return;
+        mainCpu.Start();
+        mainZone = new Zone("Unity.RenderSingleCamera, main camera");
+        GpuTimer.MainCamera.Mark(context, true);
     }
 
     // Also runs when the game's code throws.
     private static void AfterCamera(ScriptableRenderContext context, ref CameraData cameraData)
     {
-        bool main = Cameras.IsMain(cameraData.camera);
-        // This camera has been submitted, so these commands run with the next one, which must not be flipped.
-        flipped = false;
-        Issue(context, null, true, main ? GpuTimer.MainCamera : null);
-        if (!main)
+        if (!Cameras.IsMain(cameraData.camera))
             return;
+        GpuTimer.MainCamera.Mark(context, false);
         mainZone.Dispose();
         mainZone = default;
         mainCpu.Stop();
@@ -361,29 +256,9 @@ internal static class DebugTools
     {
         if (!On)
             return;
-        ready = Native.CreateObjects();
         GpuTimer.MainCamera.Collect();
         if (StockMirrors)
             GpuTimer.Mirrors.Collect();
-    }
-
-    /// <summary>
-    /// GPU time of every region since the last call. That of a region includes those inside it. Empty without the profile.
-    /// </summary>
-    public static List<(string Name, float Ms, int Count)> TakeRegions(out int lostFrames)
-    {
-        lostFrames = 0;
-        List<(string, float, int)> regions = [];
-        if (takeRegionTime == null || takeLostFrames == null)
-            return regions;
-        lostFrames = takeLostFrames();
-        foreach ((string name, int id) in names)
-        {
-            int count = takeRegionTime(id, out float ms);
-            if (count > 0)
-                regions.Add((name, ms, count));
-        }
-        return regions;
     }
 
     public static string Describe(int frames)

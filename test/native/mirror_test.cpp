@@ -248,7 +248,6 @@ int main(int count_, char**)
     auto time = (int (*)(int, float*))GetProcAddress(lib, "MirrorTakeTime");
     auto takeCount = (int (*)(int, long long*, int*))GetProcAddress(lib, "CounterTake");
     auto newCounter = (int (*)())GetProcAddress(lib, "CounterCreate"); const int counter = newCounter(), second = newCounter(); Expect(counter == 0 && second == 1, "counter handles");
-    auto addName = (int (*)(const wchar_t*))GetProcAddress(lib, "MirrorAddName");
     enum { Mark, Clear, Restore, Paint, Count };
     std::map<long long, long> expected, extra;
     ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx;
@@ -405,36 +404,18 @@ int main(int count_, char**)
     float ms = 0, total = 0; int count = 0; const auto start = std::chrono::steady_clock::now(); ctx->Flush();
     while (count == 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) { ctx->Begin(outer.Get()); event(10000); ctx->End(outer.Get()); event(10001); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); count += time(0, &ms); total += ms; }
     printf("timer: %d pairs, %.3f ms each\n", count, count ? total / count : 0.f); Expect(count > 0 && total >= 0 && total / count < 100, "timer");
-    // The main camera's clock runs around that of the mirrors. Names are only seen by RenderDoc, here they must do no harm.
+    // The main camera's clock runs around that of the mirrors.
     {
-        time(1, &ms); time(0, &ms); int outerCount = 0, innerCount = 0; float outerMs = 0, innerMs = 0; const int name = addName(L"Test region"); Expect(name >= 20000, "name");
+        time(1, &ms); time(0, &ms); int outerCount = 0, innerCount = 0; float outerMs = 0, innerMs = 0;
         CD3D11_TEXTURE2D_DESC big(DXGI_FORMAT_R16G16B16A16_FLOAT, 4096, 4096, 1, 1, D3D11_BIND_RENDER_TARGET); ComPtr<ID3D11Texture2D> work, copy; dev->CreateTexture2D(&big, nullptr, &work); dev->CreateTexture2D(&big, nullptr, &copy);
         const auto from = std::chrono::steady_clock::now();
         while ((outerCount < 5 || innerCount < 5) && std::chrono::steady_clock::now() - from < std::chrono::seconds(5))
         {
-            event(10002); event(name); ctx->CopyResource(copy.Get(), work.Get()); event(10000); ctx->CopyResource(work.Get(), copy.Get()); event(10001); ctx->CopyResource(copy.Get(), work.Get()); event(19999); event(10003); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            event(10002); ctx->CopyResource(copy.Get(), work.Get()); event(10000); ctx->CopyResource(work.Get(), copy.Get()); event(10001); ctx->CopyResource(copy.Get(), work.Get()); event(10003); ctx->Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(5));
             outerCount += time(1, &ms); outerMs += ms; innerCount += time(0, &ms); innerMs += ms;
         }
         printf("two clocks: %d outer, %.3f ms each, %d inner, %.3f ms each\n", outerCount, outerMs / std::max(1, outerCount), innerCount, innerMs / std::max(1, innerCount));
         Expect(outerCount >= 5 && innerCount >= 5 && outerMs / outerCount > innerMs / innerCount && innerMs > 0 && error() == 0, "two clocks");
-    }
-    // A whole frame: a region in another, a frame whose end is missing, an end too many, and one name twice.
-    {
-        auto regionTime = (int (*)(int, float*))GetProcAddress(lib, "MirrorTakeRegionTime"); auto lostFrames = (int (*)())GetProcAddress(lib, "MirrorTakeLostFrames");
-        const int outside = addName(L"Outer"), inside = addName(L"Inner"), never = addName(L"Never closed"); int outerCount = 0, innerCount = 0, rounds = 0; float outerMs = 0, innerMs = 0;
-        CD3D11_TEXTURE2D_DESC big(DXGI_FORMAT_R16G16B16A16_FLOAT, 4096, 4096, 1, 1, D3D11_BIND_RENDER_TARGET); ComPtr<ID3D11Texture2D> work, copy; dev->CreateTexture2D(&big, nullptr, &work); dev->CreateTexture2D(&big, nullptr, &copy);
-        event(outside); event(19999); // not in a frame: not measured
-        const auto from = std::chrono::steady_clock::now();
-        while (outerCount < 5 && std::chrono::steady_clock::now() - from < std::chrono::seconds(5))
-        {
-            event(19997); event(never); event(19997); event(10002); event(outside); ctx->CopyResource(copy.Get(), work.Get());
-            for (int i = 0; i < 2; i++) { event(inside); ctx->CopyResource(work.Get(), copy.Get()); event(19999); }
-            ctx->CopyResource(copy.Get(), work.Get()); event(19999); event(19999); event(10003); event(19998); ctx->Flush(); rounds++; std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            outerCount += regionTime(outside, &ms); outerMs += ms; innerCount += regionTime(inside, &ms); innerMs += ms;
-        }
-        printf("regions: %d outer, %.3f ms each, %d inner, %.3f ms each, %d frames lost of %d\n", outerCount, outerMs / std::max(1, outerCount), innerCount, innerMs / std::max(1, innerCount), lostFrames(), 2 * rounds);
-        Expect(outerCount >= 5 && innerCount == 2 * outerCount && innerMs > 0 && outerMs > innerMs && regionTime(never, &ms) == 0 && regionTime(5, &ms) == 0 && regionTime(outside, &ms) >= 0 && error() == 0, "regions");
-        time(1, &ms); time(0, &ms);
     }
     long long key; int pixels, counted = 0, off = 0;
     event(19996);

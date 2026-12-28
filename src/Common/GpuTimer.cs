@@ -25,8 +25,10 @@ internal sealed class GpuTimer
 
     public void Mark(CommandBuffer commands, bool begin)
     {
-        if (DebugTools.On && Native.CreateObjects())
-            commands.IssuePluginEvent(Native.RenderEvent, FirstEvent + (2 * clock) + (begin ? 0 : 1));
+        if (!DebugTools.On || !Native.CreateObjects())
+            return;
+        // Not IssuePluginEvent: Unity resets its state around that, and the game's reflections lose their flipped triangles.
+        commands.IssuePluginEventAndData(Native.RenderEvent, FirstEvent + (2 * clock) + (begin ? 0 : 1), IntPtr.Zero);
     }
 
     public void Mark(ScriptableRenderContext context, bool begin)

@@ -43,7 +43,7 @@ internal sealed class Settings(ConfigFile config)
     public readonly ConfigEntry<bool> Debug = config.Bind("Debug", "Enabled", false,
         "Enables debugging tools");
     public readonly ConfigEntry<bool> Profiling = config.Bind("Debug", "Profiling", false,
-        "Insert event names for d3d11 & if tracy plugin is installed inserts tracy zones. Restart to take effect.");
+        "Logs CPU and GPU times. If tracy plugin is installed, also inserts tracy zones. Restart required.");
     public readonly ConfigEntry<bool> LogStats = config.Bind("Debug", "LogStats", true,
         "Log statistics to help track what the mod is doing.");
     public readonly ConfigEntry<float> LogInterval = config.Bind("Debug", "LogInterval", 5f, new ConfigDescription(

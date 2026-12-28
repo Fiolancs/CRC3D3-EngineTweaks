@@ -33,6 +33,7 @@ internal static class Mods
         settings = newSettings;
         folder = pluginFolder;
         Feature.Configure(id, logger);
+        DebugTools.ConnectRenderDoc();
         if (settings.Debug.Value && settings.Profiling.Value)
         {
             DebugTools.Install(id, folder);

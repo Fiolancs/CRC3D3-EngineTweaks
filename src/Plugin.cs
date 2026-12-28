@@ -1,11 +1,13 @@
 using System.IO;
 using BepInEx;
+using CRC3D3_EngineTweaks.Common;
 using UnityEngine.Rendering;
 
 namespace CRC3D3_EngineTweaks;
 
 [BepInPlugin("fiolancs.crc3d3.enginetweaks", "CRC3D3-EngineTweaks", MyPluginInfo.PLUGIN_VERSION)]
-[BepInDependency("fiolancs.crc3d3.tracy", BepInDependency.DependencyFlags.SoftDependency)] // for DebugTools
+[BepInDependency(DebugTools.TracyPlugin, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(DebugTools.RenderDocPlugin, BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BaseUnityPlugin
 {
     // Nothing here may depend on this component staying alive: unless BepInEx's HideManagerGameObject
@@ -22,6 +24,4 @@ public class Plugin : BaseUnityPlugin
         // From rendering, when the engine is fully up.
         RenderPipelineManager.beginContextRendering += (_, _) => Hotkey.EnsureExists();
     }
-
-    private void OnDestroy() => Logger.LogInfo("BepInEx manager object destroyed; the plugin keeps running");
 }
