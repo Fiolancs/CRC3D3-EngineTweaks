@@ -120,6 +120,7 @@ internal sealed class ConfigWindow : MonoBehaviour
         Toggle(settings.UncappedFrameRate, "Uncapped frame rate (with vertical sync off)");
         Toggle(settings.SkipHiddenCharacters, "Skip IK and breast physics of hidden characters");
         Toggle(settings.FasterMapLoading, "Faster map loading (from the next load on)");
+        Toggle(settings.PreloadMap, "Preload the map (after a restart)");
         Toggle(settings.FasterOutfitChanges, "Faster outfit changes");
         Toggle(settings.FasterTimeSkip, "Faster time skip (only the last outfits)");
         // As it was: what is laid out must not change within an event.

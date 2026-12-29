@@ -26,7 +26,7 @@ internal static class Mods
     private static Settings settings;
 
     public static Feature Mirrors { get; private set; }
-    private static Feature frameRate, hiddenCharacters, mapSetup, groupedItems, finalOutfits;
+    private static Feature frameRate, hiddenCharacters, mapSetup, mapPreload, groupedItems, finalOutfits;
 
     public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
     {
@@ -43,6 +43,8 @@ internal static class Mods
         frameRate = new Feature(settings.UncappedFrameRate, FrameRate.Install, FrameRate.Uninstall);
         hiddenCharacters = new Feature(settings.SkipHiddenCharacters, HiddenCharacters.Install, HiddenCharacters.Uninstall);
         mapSetup = new Feature(settings.FasterMapLoading, MapSetup.Install, () => { });
+        // What is loaded stays until the game exits.
+        mapPreload = new Feature(settings.PreloadMap, MapPreload.Install, () => { });
         groupedItems = new Feature(settings.FasterOutfitChanges, GroupedItems.Install, () => { });
         finalOutfits = new Feature(settings.FasterTimeSkip, FinalOutfits.Install, FinalOutfits.Uninstall);
     }
@@ -53,7 +55,7 @@ internal static class Mods
     /// </summary>
     public static bool Update()
     {
-        bool switched = frameRate.Update(On) | hiddenCharacters.Update(On) | mapSetup.Update(On) | groupedItems.Update(On) | finalOutfits.Update(On) | Mirrors.Update(On);
+        bool switched = frameRate.Update(On) | hiddenCharacters.Update(On) | mapSetup.Update(On) | mapPreload.Update(On) | groupedItems.Update(On) | finalOutfits.Update(On) | Mirrors.Update(On);
         DebugTools.StockMirrors = !Mirrors.On;
         DebugTools.Collect();
         if (switched && !On)
