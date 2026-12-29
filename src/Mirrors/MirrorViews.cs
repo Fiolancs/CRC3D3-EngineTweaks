@@ -363,11 +363,7 @@ internal static class MirrorViews
     {
         if (cameras.TryGetValue(id, out Camera known) && known != null)
             return known;
-        GameObject owner = new($"Mirror camera {id}") { hideFlags = HideFlags.HideAndDontSave };
-        UnityEngine.Object.DontDestroyOnLoad(owner);
-        Camera camera = owner.AddComponent<Camera>();
-        camera.enabled = false;
-        return cameras[id] = camera;
+        return cameras[id] = ModObject.NewCamera($"Mirror camera {id}");
     }
 
     // ---- What the game shows in place of a mirror that is off ----

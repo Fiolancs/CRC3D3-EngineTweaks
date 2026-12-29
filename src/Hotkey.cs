@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace CRC3D3_EngineTweaks;
 
-/// <summary>Hotkeys, the periodic log line and the on-screen message, on an object of their own.</summary>
+/// <summary>Hotkeys, the periodic log line and the on-screen message.</summary>
 internal sealed class Hotkey : MonoBehaviour
 {
     private static Hotkey instance;
@@ -33,8 +33,7 @@ internal sealed class Hotkey : MonoBehaviour
     {
         if (instance != null)
             return;
-        GameObject owner = new("CRC3D3_EngineTweaks") { hideFlags = HideFlags.HideAndDontSave };
-        DontDestroyOnLoad(owner);
+        GameObject owner = ModObject.Root;
         instance = owner.AddComponent<Hotkey>();
         instance.toast = owner.AddComponent<Toast>();
         instance.window = ConfigWindow.Create(owner, settings);

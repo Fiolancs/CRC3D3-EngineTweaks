@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CRC3D3_EngineTweaks.Common;
 using UnityEngine;
 
 namespace CRC3D3_EngineTweaks.Mirrors;
@@ -112,10 +113,6 @@ internal static class NestedViews
             if (camera != null)
                 return camera;
         }
-        GameObject owner = new("Nested mirror view") { hideFlags = HideFlags.HideAndDontSave };
-        UnityEngine.Object.DontDestroyOnLoad(owner);
-        Camera created = owner.AddComponent<Camera>();
-        created.enabled = false;
-        return created;
+        return ModObject.NewCamera("Nested mirror view");
     }
 }
