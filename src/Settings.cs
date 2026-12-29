@@ -23,6 +23,8 @@ internal sealed class Settings(ConfigFile config)
         "Loads the map in the background when the game starts and keeps it in memory. Restart required. Experimental.");
     public readonly ConfigEntry<bool> FasterOutfitChanges = config.Bind("Optimization", "FasterOutfitChanges", true,
         "Batch load small outfit items instead of one by one. Experimental.");
+    public readonly ConfigEntry<bool> FasterBoneSearch = config.Bind("Optimization", "FasterBoneSearch", true,
+        "Finds the bones for hair and clothes physics faster when characters are loaded. Experimental.");
     public readonly ConfigEntry<bool> FasterTimeSkip = config.Bind("Optimization", "FasterTimeSkip", true,
         "Tries to decrease time taken for skipping forward in time. Experimental.");
 
