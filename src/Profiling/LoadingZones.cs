@@ -114,7 +114,7 @@ internal static class LoadingZones
             // Where Tracy looks for the name. Mono doesn't put its own there.
             int result = SetThreadDescription(GetCurrentThread(), name);
             if (result < 0)
-                Feature.Log.LogWarning($"Profile: no name for the thread '{name}': {new Win32Exception(result).Message}");
+                Feature.Log.LogWarning($"Profiling: no name for the thread '{name}': {new Win32Exception(result).Message}");
             Stack<string> open = new();
             foreach ((string zone, bool begins) in changes.GetConsumingEnumerable())
             {

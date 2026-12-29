@@ -39,12 +39,12 @@ internal static class Mods
             DebugTools.Install(id, folder);
             Profile.Install(id);
         }
-        Mirrors = new Feature("Mirror rendering", () => settings.Mirrors.Value, Install, Uninstall);
-        frameRate = new Feature("Uncapped frame rate", () => settings.UncappedFrameRate.Value, FrameRate.Install, FrameRate.Uninstall);
-        hiddenCharacters = new Feature("Skip hidden characters", () => settings.SkipHiddenCharacters.Value, HiddenCharacters.Install, HiddenCharacters.Uninstall);
-        mapSetup = new Feature("Faster map loading", () => settings.FasterMapLoading.Value, MapSetup.Install, () => { });
-        groupedItems = new Feature("Faster outfit changes", () => settings.FasterOutfitChanges.Value, GroupedItems.Install, () => { });
-        finalOutfits = new Feature("Faster time skip", () => settings.FasterTimeSkip.Value, FinalOutfits.Install, FinalOutfits.Uninstall);
+        Mirrors = new Feature(settings.Mirrors, Install, Uninstall);
+        frameRate = new Feature(settings.UncappedFrameRate, FrameRate.Install, FrameRate.Uninstall);
+        hiddenCharacters = new Feature(settings.SkipHiddenCharacters, HiddenCharacters.Install, HiddenCharacters.Uninstall);
+        mapSetup = new Feature(settings.FasterMapLoading, MapSetup.Install, () => { });
+        groupedItems = new Feature(settings.FasterOutfitChanges, GroupedItems.Install, () => { });
+        finalOutfits = new Feature(settings.FasterTimeSkip, FinalOutfits.Install, FinalOutfits.Uninstall);
     }
 
     /// <summary>

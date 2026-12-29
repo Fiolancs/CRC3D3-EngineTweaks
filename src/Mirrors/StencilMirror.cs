@@ -320,7 +320,7 @@ internal static unsafe class StencilMirror
                 drawn += MirrorTree.Drawn.Count;
                 skipped += MirrorTree.Skipped;
                 foreach (MirrorNode node in MirrorTree.Drawn)
-                    deepest = Math.Max(deepest, node.Depth);
+                    deepest = Math.Max(deepest, node.ShownDepth);
             }
             catch (Exception exception)
             {
@@ -476,7 +476,7 @@ internal static unsafe class StencilMirror
             if (!mirror.Drawn)
                 continue;
             if (DebugTools.HasNames)
-                DebugTools.Begin(commands, $"EngineTweaks.Mirrors.View {mirror.Mirror.name}, {mirror.Depth} deep");
+                DebugTools.Begin(commands, $"EngineTweaks.Mirrors.View {mirror.Mirror.name}, depth {mirror.ShownDepth}");
             if (count > 1)
                 DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Mark, mirror.Depth, default, mirror.Key);
             DrawSurface(commands, view.cameraData, mirror.Mirror, Step.Clear, mirror.Depth, background);
@@ -635,7 +635,7 @@ internal static unsafe class StencilMirror
     public static double CpuTime => cpu.Elapsed.TotalMilliseconds;
 
     public static string Describe(int frames) =>
-        $"in the image {(float)drawn / frames:0.0} views/frame, up to {deepest} deep, {(float)skipped / frames:0.0} switched off/frame";
+        $"in the image {(float)drawn / frames:0.0} views/frame, max depth {deepest}, {(float)skipped / frames:0.0} switched off/frame";
 
     public static void ResetCounts()
     {

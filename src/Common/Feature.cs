@@ -1,4 +1,5 @@
 using System;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 
@@ -8,14 +9,16 @@ namespace CRC3D3_EngineTweaks.Common;
 /// One modification of the game that is switched on and off on its own. Off means that it has no patches and has
 /// put back everything it changed. Features only know what is in Common, never each other.
 /// </summary>
-internal sealed class Feature(string name, Func<bool> wanted, Action<Feature> install, Action uninstall)
+internal sealed class Feature(ConfigEntry<bool> setting, Action<Feature> install, Action uninstall)
 {
+    // Section and key as in the config file, so that a line in the log leads to its setting.
+    private readonly ConfigDefinition name = setting.Definition;
     private bool wasWanted;
 
     public static string Id { get; private set; }
     public static ManualLogSource Log { get; private set; }
 
-    public Harmony Harmony { get; } = new($"{Id}.{name}");
+    public Harmony Harmony { get; } = new($"{Id}.{setting.Definition}");
     public bool On { get; private set; }
     /// <summary>Why it is off although it should be on. Switching it off and on tries again.</summary>
     public string Problem { get; private set; }
@@ -27,7 +30,7 @@ internal sealed class Feature(string name, Func<bool> wanted, Action<Feature> in
     public bool Update(bool allowed)
     {
         bool wasOn = On;
-        bool want = allowed && wanted();
+        bool want = allowed && setting.Value;
         if (want != wasWanted)
         {
             wasWanted = want;

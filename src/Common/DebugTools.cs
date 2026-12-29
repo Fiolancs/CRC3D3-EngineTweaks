@@ -28,7 +28,6 @@ internal static class DebugTools
     private static Action endZone;
     private static Action<CommandBuffer, string> beginGpuZone;
     private static Action<CommandBuffer> endGpuZone;
-    private static Action<string, double> plot;
     private static Func<bool> hasRenderDoc; // null: its plugin is not installed
     private static Action<CommandBuffer, string> beginRegion;
     private static Action<CommandBuffer> endRegion;
@@ -66,7 +65,6 @@ internal static class DebugTools
             Feature.Log.LogError($"No times of the cameras: {exception}");
         }
         ConnectTracy();
-        Feature.Log.LogInfo($"Profiling: {(On ? "on" : "failed")}, Tracy {(beginZone != null ? "found" : "not used")}. This costs some time in every frame");
     }
 
     // Null without the plugin. Not AccessTools.TypeByName: it searches every DLL, and logs a warning if there is no such type.
@@ -105,7 +103,6 @@ internal static class DebugTools
         beginZone = AccessTools.MethodDelegate<Action<string>>(begin);
         beginGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer, string>>(Require.Method(api, "BeginGpuZone"));
         endGpuZone = AccessTools.MethodDelegate<Action<CommandBuffer>>(Require.Method(api, "EndGpuZone"));
-        plot = AccessTools.MethodDelegate<Action<string, double>>(Require.Method(api, "Plot"));
     }
 
     // ---- For our own code ----
@@ -138,9 +135,6 @@ internal static class DebugTools
     public static void BeginZone(string name) => beginZone?.Invoke(name);
 
     public static void EndZone() => endZone?.Invoke();
-
-    /// <summary>A point in a graph of that name in Tracy.</summary>
-    public static void Plot(string name, double value) => plot?.Invoke(name, value);
 
     /// <summary>
     /// Part of a method, for Tracy and the profile: <c>using DebugTools.Zone zone = new("name")</c>. Does nothing without them.
@@ -176,7 +170,7 @@ internal static class DebugTools
     {
         bool found = (bool)(AccessTools.Field(typeof(ScriptableRenderer), "useRenderPassEnabled") ?? throw new MissingFieldException("useRenderPassEnabled")).GetValue(renderer);
         if (found)
-            Feature.Log.LogWarning("Profile: the game uses native render passes, so the submit of the mirrors is not measured apart");
+            Feature.Log.LogWarning("Profiling: the game uses native render passes, so the submit of the mirrors is not measured apart");
         return found;
     }
 

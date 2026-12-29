@@ -12,6 +12,8 @@ internal sealed class MirrorNode
     public Mirror_2DandOculus Mirror;
     public long Key; // the way to it, from the main camera through all mirrors
     public int Depth; // 1: in the main camera's view
+    /// <summary>For names and the log. Counts like the setting MaxRecursionDepth, 0 for a mirror in the main camera's view.</summary>
+    public int ShownDepth => Depth - 1;
     public float Share; // of the screen
     public Vector4 Window;
     public Vector4[] Outline;
@@ -162,7 +164,7 @@ internal static class MirrorTree
         Memory.SetCount(key, pixels >= LimitOf(key), Time.unscaledTime);
         if (MirrorViews.LogChanges && pixels > 0 && named.TryGetValue(key, out MirrorNode node) && node.Mirror != null && node.Parent.Mirror != null
             && pairs.Add((node.Parent.Mirror.GetInstanceID(), node.Mirror.GetInstanceID())))
-            Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Parent.Mirror.name}' at {node.Parent.Mirror.transform.position}, {pixels} pixels, {node.Depth} deep");
+            Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Parent.Mirror.name}' at {node.Parent.Mirror.transform.position}, {pixels} pixels, depth {node.ShownDepth}");
     }
 
     /// <summary>Once per frame, after all counts.</summary>

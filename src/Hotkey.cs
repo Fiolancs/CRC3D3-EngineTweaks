@@ -62,7 +62,6 @@ internal sealed class Hotkey : MonoBehaviour
             StartInterval();
             return;
         }
-        Profile.Update();
 
         framesSinceLog++;
         longestFrame = Mathf.Max(longestFrame, Time.unscaledDeltaTime);

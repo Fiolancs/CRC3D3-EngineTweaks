@@ -104,7 +104,7 @@ internal static class MapLoading
             catch (Exception exception)
             {
                 // The map has to load anyway.
-                Feature.Log.LogError($"Profile: {script.GetType().Name} is not measured: {exception}");
+                Feature.Log.LogError($"Profiling: {script.GetType().Name} is not measured: {exception}");
             }
         }
     }

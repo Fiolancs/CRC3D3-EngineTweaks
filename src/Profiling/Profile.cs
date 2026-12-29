@@ -42,14 +42,12 @@ internal static class Profile
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforePipeline)), finalizer: new HarmonyMethod(typeof(Profile), nameof(AfterPart)));
             harmony.Patch(Require.Method(typeof(RenderPipelineManager), "BeginContextRendering"),
                 prefix: new HarmonyMethod(typeof(Profile), nameof(BeforeHandlers)), finalizer: new HarmonyMethod(typeof(Profile), nameof(AfterPart)));
-            EngineCounters.Install();
             CpuTimes.Start();
             On = true;
-            Feature.Log.LogInfo("Profile: on. All times are somewhat too long because of it");
         }
         catch (Exception exception)
         {
-            Feature.Log.LogError($"Profile: failed, nothing is measured: {exception}");
+            Feature.Log.LogError($"Profiling: failed, nothing is measured: {exception}");
         }
     }
 
@@ -105,20 +103,11 @@ internal static class Profile
 
     // ---- The log ----
 
-    /// <summary>Once per frame.</summary>
-    public static void Update()
-    {
-        if (!On)
-            return;
-        EngineCounters.Collect();
-    }
-
     /// <summary>All that was measured since the last Reset.</summary>
     public static void WriteLog(int frames)
     {
         if (!On)
             return;
-        Write("engine, average frame", EngineCounters.Describe());
         // Without it no 0 ms, which would look like a result.
         if (DebugTools.On)
         {
@@ -135,7 +124,6 @@ internal static class Profile
         if (!On)
             return;
         CpuTimes.Reset();
-        EngineCounters.Reset();
     }
 
     private static void WriteCpu(int frames)
@@ -155,6 +143,6 @@ internal static class Profile
     private static void Write(string title, string text)
     {
         if (!string.IsNullOrEmpty(text))
-            Feature.Log.LogInfo($"Profile: {title}: {text}");
+            Feature.Log.LogInfo($"Profiling: {title}: {text}");
     }
 }

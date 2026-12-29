@@ -132,7 +132,7 @@ internal sealed class ConfigWindow : MonoBehaviour
             Row("Mirrors in view", $"{MirrorViews.InView.All}, {MirrorViews.InView.Hidden} hidden");
             int distance = InTens(mirrorDistance);
             DrawRecursion();
-            mirrorDepth = Slider("Mirrors in mirrors", $"{mirrorDepth:0} deep", mirrorDepth, 0, 31);
+            mirrorDepth = Slider("Mirrors in mirrors", $"depth {mirrorDepth:0}", mirrorDepth, 0, 31);
             mirrorMinPixels = Slider("Smallest in mirrors", $"{mirrorMinPixels:0} pixels", mirrorMinPixels, 0, 2000);
             mirrorDistance = Slider("Reflected distance", distance == 0 ? "game's" : $"{distance} m", mirrorDistance, 0, 1000);
             reflectivity = Slider("Reflectivity", $"{reflectivity:0.00}", reflectivity, 0, 1);
