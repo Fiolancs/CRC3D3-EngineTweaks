@@ -16,7 +16,7 @@ internal sealed class Settings(ConfigFile config)
         "Lifts the game's limit of 60 frames per second. No effect with v-sync on.");
 
     public readonly ConfigEntry<bool> SkipHiddenCharacters = config.Bind("Optimization", "SkipIKForHiddenCharacters", true,
-        "Do not calculate the IK, twist bones and breast physics of hidden characters.");
+        "Do not calculate the IK, twist bones, breast physics and looking at a target of hidden characters.");
     public readonly ConfigEntry<bool> FasterMapLoading = config.Bind("Optimization", "FasterMapLoading", true,
         "Tries to decrease time taken for initial load. Experimental.");
     public readonly ConfigEntry<bool> PreloadMap = config.Bind("Optimization", "PreloadMap", true,
