@@ -1,0 +1,10 @@
+BasedOnStyle: WebKit
+AllowShortIfStatementsOnASingleLine: WithoutElse
+BreakBeforeBraces: Allman
+Cpp11BracedListStyle: true
+SpaceBeforeCpp11BracedList: false
+# Ours first, so that a missing include in one of them fails to compile. Then libraries, then the standard library.
+IncludeBlocks: Regroup
+IncludeCategories:
+  - { Regex: '\.h>$', Priority: 2 }
+  - { Regex: '<', Priority: 3 }

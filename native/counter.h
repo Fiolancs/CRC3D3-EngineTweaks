@@ -6,6 +6,7 @@
 #pragma once
 #include <d3d11_1.h>
 #include <wrl/client.h>
+
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -13,9 +14,14 @@
 class PixelCounters
 {
 public:
-    static constexpr int MaxSystems = 16;
+    static constexpr int MAX_SYSTEMS = 16;
 
-    struct Ticket { int system, generation; INT64 key; }; // what a queued draw counts. system -1: nothing
+    // What a queued draw counts. System -1: nothing.
+    struct Ticket
+    {
+        int system, generation;
+        INT64 key;
+    };
     struct Query
     {
         Microsoft::WRL::ComPtr<ID3D11Query> query;
@@ -37,7 +43,7 @@ public:
     }
 
     // Returns -1 if there are too many.
-    int Create() { return systemCount < MaxSystems ? systemCount++ : -1; }
+    int Create() { return systemCount < MAX_SYSTEMS ? systemCount++ : -1; }
 
     Ticket NewTicket(int system, INT64 key) const
     {
@@ -91,7 +97,7 @@ public:
             return;
         auto& system = systems[index];
         std::lock_guard lock(system.lock);
-        system.generation++;
+        ++system.generation;
         system.arrived.clear();
         system.taken.clear();
         system.next = 0;
@@ -118,7 +124,11 @@ public:
     }
 
 private:
-    struct Count { INT64 key; int pixels; };
+    struct Count
+    {
+        INT64 key;
+        int pixels;
+    };
     struct System
     {
         std::atomic<int> generation{0};
@@ -128,6 +138,6 @@ private:
     };
 
     Query queries[1024];
-    System systems[MaxSystems];
+    System systems[MAX_SYSTEMS];
     std::atomic<int> systemCount{0};
 };

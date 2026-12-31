@@ -14,7 +14,7 @@ namespace CRC3D3_EngineTweaks.Mirrors;
 internal static class MirrorMeshes
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int CreateFunction(IntPtr vertices, IntPtr indices, int stride, int offset, int vertexCount, int indexSize, int first, int count, int baseVertex);
+    private delegate int AddFunction(IntPtr vertices, IntPtr indices, int stride, int offset, int vertexCount, int indexSize, int first, int count, int baseVertex);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ReleaseFunction(int mesh);
@@ -23,12 +23,12 @@ internal static class MirrorMeshes
     private static readonly Dictionary<Mesh, int> handles = [];
     private static readonly HashSet<int> refused = []; // mirrors that the log has named
     private static readonly List<Mesh> gone = [];
-    private static CreateFunction create;
+    private static AddFunction add;
     private static ReleaseFunction release;
 
     public static void Prepare()
     {
-        create = Native.Load<CreateFunction>("MirrorCreateMesh");
+        add = Native.Load<AddFunction>("MirrorAddMesh");
         release = Native.Load<ReleaseFunction>("MirrorReleaseMesh");
     }
 
@@ -55,7 +55,7 @@ internal static class MirrorMeshes
         if (problem == null)
         {
             ReleaseGone();
-            handle = Create(mesh, out problem);
+            handle = Add(mesh, out problem);
             handles[mesh] = handle;
         }
         if (problem != null)
@@ -67,7 +67,7 @@ internal static class MirrorMeshes
     }
 
     // The first part: that is the one with the mirror's material.
-    private static int Create(Mesh mesh, out string problem)
+    private static int Add(Mesh mesh, out string problem)
     {
         SubMeshDescriptor part = mesh.GetSubMesh(0);
         VertexAttributeFormat format = mesh.GetVertexAttributeFormat(VertexAttribute.Position);
@@ -77,7 +77,7 @@ internal static class MirrorMeshes
         if (problem != null)
             return -1;
         int stream = mesh.GetVertexAttributeStream(VertexAttribute.Position);
-        int handle = create(mesh.GetNativeVertexBufferPtr(stream), mesh.GetNativeIndexBufferPtr(), mesh.GetVertexBufferStride(stream),
+        int handle = add(mesh.GetNativeVertexBufferPtr(stream), mesh.GetNativeIndexBufferPtr(), mesh.GetVertexBufferStride(stream),
             mesh.GetVertexAttributeOffset(VertexAttribute.Position), mesh.vertexCount, mesh.indexFormat == IndexFormat.UInt16 ? 2 : 4,
             part.indexStart, part.indexCount, part.baseVertex);
         if (handle < 0)

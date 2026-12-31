@@ -37,12 +37,11 @@ internal static class MirrorViews
     private static readonly MirrorMemory memory = new();
     private static readonly Dictionary<long, string> named = []; // only for the log
     private static readonly Vector3[] corners = new Vector3[4];
-    private static readonly List<Renderer> renderers = [];
     private static readonly Dictionary<int, Camera> cameras = [];
     private static readonly float[] cullDistances = new float[32];
 
     private static Feature self;
-    private static FieldInfo occlusionSource, enabledMirrors, mirrorRenderer, onMaterial, offMaterial, offReplacement, planeOffset;
+    private static FieldInfo occlusionSource, enabledMirrors, mirrorRenderer, onMaterial, planeOffset;
     private static FieldInfo configOff, cullDistance, layerMask, updateDistance, isShowing;
     private static HashSet<Mirror_2DandOculus> budgetWinners;
     private static Vector3 lastPosition;
@@ -76,8 +75,6 @@ internal static class MirrorViews
         enabledMirrors = Field("s_EnabledMirrors");
         mirrorRenderer = Field("m_My_Render");
         onMaterial = Field("m_OnMaterial");
-        offMaterial = Field("m_OffMaterial");
-        offReplacement = Field("m_OffReplacement");
         planeOffset = Field("m_ClipPlaneOffset");
         configOff = Field("m_IsConfigOff");
         cullDistance = Field("m_ReflectCullDistance");
@@ -276,17 +273,7 @@ internal static class MirrorViews
 
     private static void HideSurface(Mirror_2DandOculus mirror)
     {
-        Hide((Renderer)mirrorRenderer.GetValue(mirror));
-        if (!HasReplacement(mirror))
-            return;
-        ((GameObject)offReplacement.GetValue(mirror)).GetComponentsInChildren(renderers);
-        foreach (Renderer renderer in renderers)
-            Hide(renderer);
-        renderers.Clear();
-    }
-
-    private static void Hide(Renderer renderer)
-    {
+        Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
         if (HiddenRenderers.Cover(renderer, out bool wasOff))
             hiddenSurfaces.Add((renderer, wasOff));
     }
@@ -317,8 +304,8 @@ internal static class MirrorViews
     // ---- The game's own mirror pass ----
 
     // Right before the game renders the texture of a mirror. The main camera needs none.
-    private static bool BeforeReflection(Mirror_2DandOculus __instance, ScriptableRenderContext context, Camera current_cam) =>
-        !Active || !Cameras.IsMain(current_cam) || !StencilMirror.Take(context, __instance, current_cam);
+    private static bool BeforeReflection(Mirror_2DandOculus __instance, Camera current_cam) =>
+        !Active || !Cameras.IsMain(current_cam) || !StencilMirror.Take(__instance, current_cam);
 
     // Right before Unity culls for the main camera.
     private static void BeforeMain(ref CameraData cameraData)
@@ -366,22 +353,6 @@ internal static class MirrorViews
         return cameras[id] = ModObject.NewCamera($"Mirror camera {id}");
     }
 
-    // ---- What the game shows in place of a mirror that is off ----
-
-    /// <summary>Whether the game shows another object in place of this mirror when it is off, not just another material.</summary>
-    public static bool HasReplacement(Mirror_2DandOculus mirror)
-    {
-        GameObject replacement = (GameObject)offReplacement.GetValue(mirror);
-        return (Material)offMaterial.GetValue(mirror) == null && replacement != null && replacement != mirror.gameObject;
-    }
-
-    /// <summary>How far a mirror that is off has to move to be seen: in front of what the game shows in its place, if anything.</summary>
-    public static Vector3 InFrontOfReplacement(Mirror_2DandOculus mirror)
-    {
-        const float lift = 0.02f; // metres
-        return HasReplacement(mirror) ? NormalOf(mirror) * lift : Vector3.zero;
-    }
-
     // ---- Geometry ----
 
     public static MirrorView ViewOf(Camera camera) => new()
@@ -423,7 +394,7 @@ internal static class MirrorViews
         return MirrorMath.Project(viewer, corners, out window, out outline);
     }
 
-    /// <summary>What a mirror is drawn with. Its material has the reflection as _MainTex, and maybe a tint.</summary>
+    /// <summary>What a mirror is drawn with. Its material has the reflection as _MainTex.</summary>
     public static (Renderer Renderer, Material Material) SurfaceOf(Mirror_2DandOculus mirror) =>
         ((Renderer)mirrorRenderer.GetValue(mirror), (Material)onMaterial.GetValue(mirror));
 

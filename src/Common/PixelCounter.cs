@@ -10,8 +10,6 @@ namespace CRC3D3_EngineTweaks.Common;
 /// </summary>
 internal sealed class PixelCounter
 {
-    private const int CollectEvent = 19996; // same as in mirror.cpp
-
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int TakeFunction(int counter, out long key, out int pixels);
 
@@ -31,8 +29,9 @@ internal sealed class PixelCounter
             throw new InvalidOperationException("no pixel counter left");
     }
 
+    // Not IssuePluginEvent: Unity resets its state around that, and this only reads results.
     /// <summary>Once per frame, for all counters: what the GPU has finished by then can be taken in the next frame.</summary>
-    public static void Collect(CommandBuffer commands) => commands.IssuePluginEvent(Native.RenderEvent, CollectEvent);
+    public static void Collect(CommandBuffer commands) => commands.IssuePluginEventAndData(Native.RenderEvent, (int)PluginEvent.COLLECT_COUNTS, IntPtr.Zero);
 
     /// <summary>The oldest first. False if there is no other.</summary>
     public bool Take(out long key, out int pixels) => take(Handle, out key, out pixels) != 0;

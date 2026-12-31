@@ -7,28 +7,33 @@ namespace CRC3D3_EngineTweaks.Common;
 /// <summary>GPU time of the parts of a frame between two marks. The two clocks may overlap, the parts of one may not. Only while profiling.</summary>
 internal sealed class GpuTimer
 {
-    private const int FirstEvent = 10000; // same as in mirror.cpp, two for each clock
-
-    public static readonly GpuTimer Mirrors = new(0), MainCamera = new(1);
+    public static readonly GpuTimer Mirrors = new(GpuClock.MIRRORS_CLOCK, PluginEvent.BEGIN_MIRRORS_TIME, PluginEvent.END_MIRRORS_TIME);
+    public static readonly GpuTimer MainCamera = new(GpuClock.MAIN_CAMERA_CLOCK, PluginEvent.BEGIN_MAIN_CAMERA_TIME, PluginEvent.END_MAIN_CAMERA_TIME);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int TakeTimeFunction(int clock, out float ms);
+    private delegate int TakeTimeFunction(GpuClock clock, out float ms);
 
     private static TakeTimeFunction takeTime;
 
-    private readonly int clock;
+    private readonly GpuClock clock;
+    private readonly PluginEvent beginEvent, endEvent;
 
     /// <summary>Milliseconds since the last Reset, of all frames together.</summary>
     public float Total { get; private set; }
 
-    private GpuTimer(int clock) => this.clock = clock;
+    private GpuTimer(GpuClock clock, PluginEvent beginEvent, PluginEvent endEvent)
+    {
+        this.clock = clock;
+        this.beginEvent = beginEvent;
+        this.endEvent = endEvent;
+    }
 
     public void Mark(CommandBuffer commands, bool begin)
     {
         if (!DebugTools.On || !Native.CreateObjects())
             return;
         // Not IssuePluginEvent: Unity resets its state around that, and the game's reflections lose their flipped triangles.
-        commands.IssuePluginEventAndData(Native.RenderEvent, FirstEvent + (2 * clock) + (begin ? 0 : 1), IntPtr.Zero);
+        commands.IssuePluginEventAndData(Native.RenderEvent, (int)(begin ? beginEvent : endEvent), IntPtr.Zero);
     }
 
     public void Mark(ScriptableRenderContext context, bool begin)
