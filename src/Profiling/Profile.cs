@@ -111,8 +111,9 @@ internal static class Profile
         // Without it no 0 ms, which would look like a result.
         if (DebugTools.On)
         {
-            string ours = DebugTools.StockMirrors ? "" : $" | our mirrors: GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {StencilMirror.CpuTime / frames:0.00} ms/frame";
-            Write("main camera", DebugTools.Describe(frames) + ours);
+            Write("main camera", DebugTools.Describe(frames));
+            if (!DebugTools.StockMirrors)
+                Write("our mirrors, all cameras", $"GPU {GpuTimer.Mirrors.Total / frames:0.00} ms/frame, CPU {StencilMirror.CpuTime / frames:0.00} ms/frame");
         }
         WriteCpu(frames);
         Write("rooms", RoomChanges.Take());

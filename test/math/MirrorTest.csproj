@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\Mirrors\MirrorMath.cs" />
     <Compile Include="..\..\src\Mirrors\MirrorMemory.cs" />
+    <Compile Include="..\..\src\Mirrors\KnownCamera.cs" />
     <Compile Include="..\..\src\Common\ViewMath.cs" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)\UnityEngine.CoreModule.dll" />
   </ItemGroup>

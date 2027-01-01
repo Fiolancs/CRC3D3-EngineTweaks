@@ -31,7 +31,6 @@ int (*takeTime)(int, float*);
 int (*newCounter)();
 int (*prepare)(int, long long, int);
 int (*take)(int, long long*, int*);
-void (*forget)(int);
 
 void Expect(bool ok, const char* what)
 {
@@ -58,7 +57,7 @@ bool LoadDll()
         return false;
     onEvent = decltype(onEvent)(getEvent());
     return Load(library, "MirrorCreate", create) && Load(library, "MirrorTakeTime", takeTime) && Load(library, "CounterCreate", newCounter)
-        && Load(library, "CounterPrepare", prepare) && Load(library, "CounterTake", take) && Load(library, "CounterForget", forget);
+        && Load(library, "CounterPrepare", prepare) && Load(library, "CounterTake", take);
 }
 
 void Event(PluginEvent id, int data = 0) { onEvent(id, reinterpret_cast<void*>(std::intptr_t(data))); }
@@ -142,21 +141,18 @@ void CheckCounts(int counter)
     }
 }
 
-// Counts that are still on their way must not arrive, but those of another counter with the same key must.
-void CheckForget(int counter, int other)
+// Each counter only gets its own, also with the same key.
+void CheckSeparate(int counter, int other)
 {
     Bind(1);
     Count(counter, 1, 1, 10, 10);
     Bind(1);
     Count(other, 1, 1, 20, 20);
-    forget(counter);
-    Bind(1);
-    Count(counter, 2, 1, 30, 30);
     std::map<long long, int> counts, others;
     Receive(counter, counts, 1);
     Receive(other, others, 1);
-    printf("forget: %d pixels from before, %d from after | another counter: %d\n", counts[1], counts[2], others[1]);
-    Expect(counts[1] == 0 && counts[2] == 900 && others[1] == 400, "forget");
+    printf("separate: %d pixels | another counter: %d\n", counts[1], others[1]);
+    Expect(counts[1] == 100 && others[1] == 400, "separate");
 }
 
 // The main camera's clock runs around that of the mirrors, and measures more.
@@ -218,7 +214,7 @@ int main()
 
     const int counter = newCounter(), other = newCounter();
     CheckCounts(counter);
-    CheckForget(counter, other);
+    CheckSeparate(counter, other);
     CheckClocks();
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
     return failures != 0;

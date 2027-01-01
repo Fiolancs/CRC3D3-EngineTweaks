@@ -10,7 +10,7 @@ using UnityEngine.Rendering.Universal;
 namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
-/// The textures through which URP puts decals on the scene, one set for the main camera's image. The game shipped its
+/// The textures through which URP puts decals on the scene, one set for each camera's image. The game shipped its
 /// scene shaders only with decals on, so whatever is drawn without them needs textures that say "no decal here".
 /// </summary>
 internal static class DecalTextures
@@ -47,7 +47,7 @@ internal static class DecalTextures
         return feature;
     }
 
-    /// <summary>For another view inside the main camera's: its decals are placed for its own.</summary>
+    /// <summary>For another view inside a camera's: its decals are placed for its own.</summary>
     public static void HideDecals(CommandBuffer commands, ScriptableRenderer renderer, int width, int height)
     {
         if (!HasDecals(renderer))

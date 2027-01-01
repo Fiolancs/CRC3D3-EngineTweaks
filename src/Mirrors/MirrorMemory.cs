@@ -19,6 +19,7 @@ internal sealed class MirrorMemory
     private sealed class Entry
     {
         public float Counted = float.NegativeInfinity, UnseenSince = -1; // -1: it was seen
+        public float MinPixels; // fewer do not count as seen
         public bool Off;
     }
 
@@ -31,11 +32,12 @@ internal sealed class MirrorMemory
     /// <summary>With the key, and for how long it was not seen.</summary>
     public Action<long, float> WentOff, CameBack;
 
-    /// <summary>Once per frame for each mirror in view.</summary>
-    public bool IsHidden(long key, float now)
+    /// <summary>Once per frame for each mirror in view. MinPixels: with fewer it counts as hidden.</summary>
+    public bool IsHidden(long key, float minPixels, float now)
     {
         if (!known.TryGetValue(key, out Entry entry))
             known[key] = entry = new Entry();
+        entry.MinPixels = minPixels;
         if (now - entry.Counted > Fresh || entry.UnseenSince < 0)
             return false;
         float unseen = now - entry.UnseenSince;
@@ -54,7 +56,7 @@ internal sealed class MirrorMemory
     public bool IsSeen(long key, float now) => known.TryGetValue(key, out Entry entry) && now - entry.Counted <= Fresh && entry.UnseenSince < 0;
 
     /// <summary>What was counted a few frames ago. Ignores what IsHidden was never asked about.</summary>
-    public void SetCount(long key, bool seen, float now)
+    public void SetCount(long key, int pixels, float now)
     {
         if (!known.TryGetValue(key, out Entry entry))
             return;
@@ -64,7 +66,7 @@ internal sealed class MirrorMemory
             entry.Off = false;
         }
         entry.Counted = now;
-        if (!seen)
+        if (pixels < entry.MinPixels)
         {
             if (entry.UnseenSince < 0)
                 entry.UnseenSince = now;

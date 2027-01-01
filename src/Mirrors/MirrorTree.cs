@@ -10,9 +10,10 @@ namespace CRC3D3_EngineTweaks.Mirrors;
 internal sealed class MirrorNode
 {
     public Mirror_2DandOculus Mirror;
-    public long Key; // the way to it, from the main camera through all mirrors
-    public int Depth; // 1: in the main camera's view
-    /// <summary>For names and the log. Counts like the setting MaxRecursionDepth, 0 for a mirror in the main camera's view.</summary>
+    public long Key; // the way to it, from the camera through all mirrors
+    public long ViewKey; // the same, but it stays after a jump of the camera
+    public int Depth; // 1: in the camera's view
+    /// <summary>For names and the log. Counts like the setting MaxRecursionDepth, 0 for a mirror in the camera's view.</summary>
     public int ShownDepth => Depth - 1;
     public float Share; // of the screen
     public Vector4 Window;
@@ -30,7 +31,7 @@ internal sealed class MirrorNode
 }
 
 /// <summary>
-/// Decides which mirrors of a picture are drawn: all that the main camera sees, and those seen in them. Each costs a
+/// Decides which mirrors of a picture are drawn: all that the camera sees, and those seen in them. Each costs a
 /// culling and draw calls of its own, so the number of those in mirrors is limited, and the largest go first.
 /// </summary>
 internal static class MirrorTree
@@ -39,56 +40,63 @@ internal static class MirrorTree
     private const int MaxNames = 4096;
 
     private static readonly HashSet<long> drawnBefore = [];
+    private static readonly Dictionary<int, KnownCamera> knownCameras = []; // by instance ID
     // Only for the log: what the keys are, and which mirrors were seen in which.
-    private static readonly Dictionary<long, MirrorNode> named = [];
+    private record struct Named(Mirror_2DandOculus Mirror, Mirror_2DandOculus Outer, string Camera, int ShownDepth);
+    private static readonly Dictionary<long, Named> named = [];
     private static readonly HashSet<(int Outer, int Inner)> pairs = [];
     private static readonly List<MirrorNode> waiting = [];
 
-    /// <summary>What could be seen of the mirrors in mirrors. Those in the main camera's view are chosen before, see MirrorViews.</summary>
-    public static readonly MirrorMemory Memory = new();
+    /// <summary>What could be seen of each mirror.</summary>
+    public static readonly MirrorMemory Memory = new() { WentOff = LogOff, CameBack = LogOn };
 
-    /// <summary>The mirrors in the main camera's view.</summary>
+    /// <summary>The mirrors in the camera's view, also those that are not drawn.</summary>
     public static readonly List<MirrorNode> Roots = [];
     /// <summary>All that are drawn, each after the one it is seen in.</summary>
     public static readonly List<MirrorNode> Drawn = [];
     public static int Skipped { get; private set; }
+    /// <summary>How many of the Roots are not drawn.</summary>
+    public static int Hidden { get; private set; }
 
     public static void Clear()
     {
         Roots.Clear();
         Drawn.Clear();
         waiting.Clear();
-        Skipped = 0;
+        Skipped = Hidden = 0;
     }
 
-    /// <summary>The main camera is somewhere else, so nothing is known about what it sees.</summary>
-    public static void Forget() => Memory.Forget();
-
-    public static void Build(Camera screen, IEnumerable<Mirror_2DandOculus> mirrors)
+    public static void Forget()
     {
         Clear();
-        MirrorView viewer = MirrorViews.ViewOf(screen);
-        float pixels = screen.pixelWidth * screen.pixelHeight;
-        foreach (Mirror_2DandOculus mirror in mirrors)
-            if (MirrorViews.Find(viewer, mirror, out MirrorViews.Sighting sighting))
-                Roots.Add(NodeOf(sighting, null));
-        int budget = MirrorViews.MaxDepth * Roots.Count;
-        waiting.AddRange(Roots);
+        Memory.Forget();
+        knownCameras.Clear();
+        drawnBefore.Clear();
+    }
+
+    public static void Build(Camera camera)
+    {
+        Clear();
+        MirrorView viewer = MirrorViews.ViewOf(camera);
+        List<MirrorNode> inView = MirrorViews.FindIn(viewer, camera.cullingMask);
+        inView.RemoveAll(node => MirrorViews.IsTooFar(node, viewer.Eye));
+        if (inView.Count == 0)
+            return;
+        KnownCamera known = Know(camera);
+        float pixels = camera.pixelWidth * camera.pixelHeight;
+        foreach (MirrorNode node in inView)
+            Add(node, Roots, known.Key, known.Id, pixels, camera);
+        Hidden = Roots.Count - waiting.Count;
+        int budget = MirrorViews.MaxDepth * waiting.Count;
         while (waiting.Count > 0)
         {
-            if (budget <= 0)
+            if (budget-- <= 0)
             {
                 Skipped += waiting.Count;
                 break;
             }
             MirrorNode node = TakeNext();
-            node.Drawn = node.Depth > 1 || node.Share * pixels >= 1;
-            if (!node.Drawn)
-            {
-                Skipped++;
-                continue;
-            }
-            budget--;
+            node.Drawn = true;
             node.Index = Drawn.Count;
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
@@ -96,39 +104,40 @@ internal static class MirrorTree
             // None deeper is ever drawn. For the log they are counted all the same, to find out which there are.
             if (node.Depth >= MirrorViews.MaxDepth && !MirrorViews.LogChanges)
                 continue;
-            foreach (MirrorViews.Sighting sighting in MirrorViews.FindInside(node.Mirror, node.View))
-            {
-                MirrorNode child = NodeOf(sighting, node);
-                if (MirrorViews.LogChanges)
-                    Name(child);
-                bool large = IsLargeEnough(child, child.Share * pixels);
-                // No more of it can be visible than its size, so a small one isn't even counted.
-                if (large || MirrorViews.LogChanges)
-                    node.Children.Add(child);
-                if (large && child.Depth <= MirrorViews.MaxDepth && !Memory.IsHidden(child.Key, Time.unscaledTime))
-                    waiting.Add(child);
-                else
-                    Skipped++;
-            }
+            foreach (MirrorNode child in MirrorViews.FindIn(node.View, MirrorViews.MaskOf(node.Mirror), node))
+                Add(child, node.Children, node.Key, node.ViewKey, pixels, camera);
         }
     }
 
-    private static MirrorNode NodeOf(in MirrorViews.Sighting sighting, MirrorNode parent)
+    private static KnownCamera Know(Camera camera)
     {
-        return new MirrorNode
-        {
-            Mirror = sighting.Mirror,
-            Parent = parent,
-            Depth = parent == null ? 1 : parent.Depth + 1,
-            Key = parent == null ? sighting.Mirror.GetInstanceID() : parent.Key * 1000003 + sighting.Mirror.GetInstanceID(),
-            Share = sighting.Share,
-            Window = sighting.Window,
-            Outline = sighting.Outline,
-            Corners = sighting.Corners,
-        };
+        int id = camera.GetInstanceID();
+        if (!knownCameras.TryGetValue(id, out KnownCamera known))
+            knownCameras[id] = known = new KnownCamera(id);
+        camera.transform.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
+        known.Move(position, rotation, camera.fieldOfView);
+        return known;
     }
 
-    // Those in the main camera's view before all others.
+    // The keys are those of what it is seen in.
+    private static void Add(MirrorNode node, List<MirrorNode> mirrors, long outerKey, long outerViewKey, float screenPixels, Camera camera)
+    {
+        int id = node.Mirror.GetInstanceID();
+        node.Key = KnownCamera.KeyInside(outerKey, id);
+        node.ViewKey = KnownCamera.KeyInside(outerViewKey, id);
+        if (MirrorViews.LogChanges)
+            Name(node, camera);
+        bool large = IsLargeEnough(node, node.Share * screenPixels);
+        // No more of it can be visible than its size, so a small one isn't even counted.
+        if (large || MirrorViews.LogChanges)
+            mirrors.Add(node);
+        if (large && node.Depth <= MirrorViews.MaxDepth && !Memory.IsHidden(node.Key, LimitOf(node), Time.unscaledTime))
+            waiting.Add(node);
+        else
+            Skipped++;
+    }
+
+    // Those in the camera's view before all others.
     private static MirrorNode TakeNext()
     {
         int best = 0;
@@ -145,12 +154,14 @@ internal static class MirrorTree
 
     // ---- Too small to be drawn ----
 
-    private static float LimitOf(long key) => Math.Max(1, MirrorViews.MinPixels) * (drawnBefore.Contains(key) ? KeepShare : 1);
+    // The setting is only for mirrors in mirrors.
+    private static float LimitOf(MirrorNode node) =>
+        node.Depth == 1 ? 1 : Math.Max(1, MirrorViews.MinPixels) * (drawnBefore.Contains(node.Key) ? KeepShare : 1);
 
     // By its size on the screen. Memory knows if too few of its pixels were really visible for a while.
     private static bool IsLargeEnough(MirrorNode node, float pixels)
     {
-        bool large = pixels >= LimitOf(node.Key);
+        bool large = pixels >= LimitOf(node);
         if (large)
             drawnBefore.Add(node.Key);
         else
@@ -161,10 +172,9 @@ internal static class MirrorTree
     /// <summary>How many pixels of a mirror were visible a few frames ago, whether it was drawn or not.</summary>
     public static void SetCount(long key, int pixels)
     {
-        Memory.SetCount(key, pixels >= LimitOf(key), Time.unscaledTime);
-        if (MirrorViews.LogChanges && pixels > 0 && named.TryGetValue(key, out MirrorNode node) && node.Mirror != null && node.Parent.Mirror != null
-            && pairs.Add((node.Parent.Mirror.GetInstanceID(), node.Mirror.GetInstanceID())))
-            Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Parent.Mirror.name}' at {node.Parent.Mirror.transform.position}, {pixels} pixels, depth {node.ShownDepth}");
+        Memory.SetCount(key, pixels, Time.unscaledTime);
+        if (MirrorViews.LogChanges && pixels > 0)
+            LogPair(key, pixels);
     }
 
     /// <summary>Once per frame, after all counts.</summary>
@@ -175,10 +185,30 @@ internal static class MirrorTree
             drawnBefore.Clear();
     }
 
-    private static void Name(MirrorNode node)
+    // ---- The log ----
+
+    private static void Name(MirrorNode node, Camera camera)
     {
         if (named.Count > MaxNames)
             named.Clear();
-        named[node.Key] = new MirrorNode { Mirror = node.Mirror, Depth = node.Depth, Parent = new MirrorNode { Mirror = node.Parent.Mirror } };
+        named[node.Key] = new Named(node.Mirror, node.Parent?.Mirror, camera.name, node.ShownDepth);
+    }
+
+    private static void LogOff(long key, float unseen) => LogChange(key, $"off, not seen for {unseen:0.00} s");
+
+    private static void LogOn(long key, float unseen) => LogChange(key, $"on, was not seen for {unseen:0.00} s");
+
+    private static void LogChange(long key, string change)
+    {
+        if (MirrorViews.LogChanges && named.TryGetValue(key, out Named node) && node.Mirror != null)
+            Feature.Log.LogInfo($"Mirror '{node.Mirror.name}', camera '{node.Camera}', depth {node.ShownDepth}: {change}");
+    }
+
+    private static void LogPair(long key, int pixels)
+    {
+        if (!named.TryGetValue(key, out Named node) || node.Mirror == null || node.Outer == null
+            || !pairs.Add((node.Outer.GetInstanceID(), node.Mirror.GetInstanceID())))
+            return;
+        Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Outer.name}' at {node.Outer.transform.position}, {pixels} pixels, depth {node.ShownDepth}");
     }
 }

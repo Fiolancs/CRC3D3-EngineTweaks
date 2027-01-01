@@ -90,9 +90,9 @@ static class MirrorTest
             for (int i = 0; i < length * 60; i++)
             {
                 float now = 100 + i / 60f; bool? count = late.Dequeue();
-                if (count is { } seen) memory.SetCount(7, seen, now);
+                if (count is { } seen) memory.SetCount(7, seen ? 1 : 0, now);
                 bool present = inView?.Invoke(now - 100) ?? true;
-                if (present) result.Add((now - 100, !memory.IsHidden(7, now)));
+                if (present) result.Add((now - 100, !memory.IsHidden(7, 1, now)));
                 late.Enqueue(present ? visible(now - 100) : null);
             }
             if (off - back is not (0 or 1) && inView == null) throw new InvalidOperationException($"{off} times off, {back} times back");
@@ -112,15 +112,37 @@ static class MirrorTest
         Expect(!frames.Find(f => f.Time > .9f).On && frames.Find(f => f.Time > 2).On && !frames[^1].On, "new again after it was out of the view");
         (frames, _) = Play(0, 1, _ => false);
         Expect(frames[2].On && !frames[5].On, "no delay: off with the first count");
-        MirrorMemory other = new() { Delay = .3f }; other.SetCount(1, true, 1); Expect(!other.IsSeen(1, 1), "counts of others are ignored");
-        other.IsHidden(1, 1); Expect(!other.IsSeen(1, 1), "new is not seen"); other.SetCount(1, true, 1.1f); Expect(other.IsSeen(1, 1.2f) && !other.IsSeen(1, 2), "seen");
+        MirrorMemory other = new() { Delay = .3f }; other.SetCount(1, 1, 1); Expect(!other.IsSeen(1, 1), "counts of others are ignored");
+        other.IsHidden(1, 1, 1); Expect(!other.IsSeen(1, 1), "new is not seen"); other.SetCount(1, 1, 1.1f); Expect(other.IsSeen(1, 1.2f) && !other.IsSeen(1, 2), "seen");
+        // Side by side with the same counts, as a mirror in the camera's view and one in a mirror.
+        MirrorMemory limits = new() { Delay = 0 }; limits.IsHidden(1, 1, 1); limits.IsHidden(2, 100, 1); limits.SetCount(1, 99, 1); limits.SetCount(2, 99, 1);
+        Expect(limits.IsSeen(1, 1) && !limits.IsHidden(1, 1, 1) && !limits.IsSeen(2, 1) && limits.IsHidden(2, 100, 1), "each has its own minimum"); limits.SetCount(2, 100, 1.1f); Expect(limits.IsSeen(2, 1.1f), "exactly the minimum is seen");
         Console.WriteLine($"memory of mirrors: {(failed == 0 ? "ok" : "FAILED")}, for example: {text}");
+        return failed == 0;
+    }
+
+    // Two cameras see the same mirror, hidden for the first and visible for the second. Then only the first one jumps.
+    static bool MemoryPerCamera()
+    {
+        const int mirror = 7; MirrorMemory memory = new() { Delay = 0 }; KnownCamera first = new(1), second = new(2); int failed = 0;
+        long KeyOf(KnownCamera camera, float x) { camera.Move(new Vector3(x, 0, 0), Quaternion.identity, 60); return KnownCamera.KeyInside(camera.Key, mirror); }
+        void Expect(bool ok, string what) { if (!ok) { failed++; Console.WriteLine($"FAIL memory per camera: {what}"); } }
+        long hidden = KeyOf(first, 0), seen = KeyOf(second, 0);
+        memory.IsHidden(hidden, 1, 1); memory.IsHidden(seen, 1, 1); memory.SetCount(hidden, 0, 1); memory.SetCount(seen, 1, 1);
+        Expect(memory.IsHidden(hidden, 1, 1) && !memory.IsHidden(seen, 1, 1), "each has its own counts");
+        Expect(KeyOf(first, 1.5f) == hidden && memory.IsHidden(KeyOf(first, 3), 1, 1), "a walking camera remembers");
+        long jumped = KeyOf(first, 30);
+        Expect(!memory.IsHidden(jumped, 1, 1), "after a jump its mirrors are new");
+        memory.SetCount(hidden, 0, 1.1f);
+        Expect(!memory.IsHidden(jumped, 1, 1.1f), "a late count from before the jump does not hide them");
+        Expect(KeyOf(second, 0) == seen && memory.IsSeen(seen, 1.1f), "the other camera still remembers");
+        Console.WriteLine($"memory per camera: {(failed == 0 ? "ok" : "FAILED")}, keys {hidden} and {seen}, after the jump {jumped}");
         return failed == 0;
     }
 
     static int Main()
     {
-        if (!Memory()) return 1;
+        if (!Memory() || !MemoryPerCamera()) return 1;
         (int before, int _) = CloseOrder(false); (int after, int close) = CloseOrder(true);
         Console.WriteLine($"near and far swapped close to a mirror: {after} of {close} (with the game's fixed distance {before})");
         if (after != 0 || before < close / 2) return 1;

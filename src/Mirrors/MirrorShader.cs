@@ -53,16 +53,16 @@ internal static class MirrorShader
 
     public static void SetReflectivity(CommandBuffer commands, float value) => commands.SetGlobalFloat(reflectivity, value);
 
-    /// <summary>For the mirrors in a view. Depth: of the view, 0 for the main camera's.</summary>
+    /// <summary>For the mirrors in a view. Depth: of the view, 0 for the camera's.</summary>
     public static void SetDepth(CommandBuffer commands, int depth)
     {
-        bool inMainView = depth == 0;
+        bool inCameraView = depth == 0;
         int own = StencilAtDepth(depth + 1);
-        commands.SetGlobalInteger(parentStencilRef, inMainView ? own : StencilAtDepth(depth));
-        commands.SetGlobalInteger(parentStencilComp, (int)(inMainView ? CompareFunction.Always : CompareFunction.Equal));
-        commands.SetGlobalInteger(enterStencilOp, (int)(inMainView ? StencilOp.Replace : StencilOp.IncrementSaturate));
+        commands.SetGlobalInteger(parentStencilRef, inCameraView ? own : StencilAtDepth(depth));
+        commands.SetGlobalInteger(parentStencilComp, (int)(inCameraView ? CompareFunction.Always : CompareFunction.Equal));
+        commands.SetGlobalInteger(enterStencilOp, (int)(inCameraView ? StencilOp.Replace : StencilOp.IncrementSaturate));
         commands.SetGlobalInteger(stencilRef, own);
-        commands.SetGlobalInteger(restoreStencilOp, (int)(inMainView ? StencilOp.Zero : StencilOp.DecrementSaturate));
+        commands.SetGlobalInteger(restoreStencilOp, (int)(inCameraView ? StencilOp.Zero : StencilOp.DecrementSaturate));
     }
 
     /// <summary>In the view that StencilMirror.SetView has set.</summary>

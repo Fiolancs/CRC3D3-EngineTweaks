@@ -15,12 +15,9 @@ public:
 
     HRESULT CreateObjects(ID3D11Device* device)
     {
-        for (auto& timer : open)
-            timer = nullptr;
         const CD3D11_QUERY_DESC disjointDesc(D3D11_QUERY_TIMESTAMP_DISJOINT), timeDesc(D3D11_QUERY_TIMESTAMP);
         for (auto& timer : timers)
         {
-            timer = {};
             if (const HRESULT result = device->CreateQuery(&disjointDesc, &timer.disjoint); FAILED(result))
                 return result;
             if (const HRESULT result = device->CreateQuery(&timeDesc, &timer.begin); FAILED(result))
@@ -37,9 +34,9 @@ public:
         Collect(context);
         for (auto& timer : timers)
         {
-            if (timer.busy)
+            if (timer.isBusy)
                 continue;
-            timer.busy = true;
+            timer.isBusy = true;
             timer.clock = clock;
             open[clock] = &timer;
             context->Begin(timer.disjoint.Get());
@@ -64,8 +61,8 @@ public:
         *ms = 0;
         if (clock < 0 || clock >= CLOCK_COUNT)
             return 0;
-        *ms = gpuMs[clock].exchange(0);
-        return timed[clock].exchange(0);
+        *ms = gpuMs[clock].exchange(0, std::memory_order_relaxed);
+        return timed[clock].exchange(0, std::memory_order_relaxed);
     }
 
 private:
@@ -73,7 +70,7 @@ private:
     {
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, begin, end;
         int clock = 0;
-        bool busy = false;
+        bool isBusy = false;
     };
 
     // Never waits for the GPU.
@@ -81,7 +78,7 @@ private:
     {
         for (auto& timer : timers)
         {
-            if (!timer.busy || &timer == open[timer.clock])
+            if (!timer.isBusy || &timer == open[timer.clock])
                 continue;
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock;
             UINT64 begin, end;
@@ -89,11 +86,11 @@ private:
                 || context->GetData(timer.begin.Get(), &begin, sizeof begin, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
                 || context->GetData(timer.end.Get(), &end, sizeof end, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
                 continue;
-            timer.busy = false;
+            timer.isBusy = false;
             if (clock.Disjoint)
                 continue;
-            gpuMs[timer.clock].fetch_add(float(end - begin) * 1000.f / clock.Frequency);
-            ++timed[timer.clock];
+            gpuMs[timer.clock].fetch_add(float(end - begin) * 1000.f / clock.Frequency, std::memory_order_relaxed);
+            timed[timer.clock].fetch_add(1, std::memory_order_relaxed);
         }
     }
 

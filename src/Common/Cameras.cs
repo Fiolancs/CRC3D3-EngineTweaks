@@ -9,64 +9,49 @@ using UnityEngine.Rendering.Universal;
 namespace CRC3D3_EngineTweaks.Common;
 
 /// <summary>
-/// Tells the mirrors about the main camera: before anything renders, and right before Unity culls for it. There is no event
-/// for the second, so this hooks the method that all cameras go through.
+/// Tells the mirrors about every camera right before Unity culls for it. There is no event for that, so this hooks the
+/// method that all cameras go through.
 /// </summary>
 internal static class Cameras
 {
     public delegate void CameraHandler(ref CameraData cameraData);
 
-    private const int MainTimeout = 10; // frames
-
-    private static int mainFrame = -1000, frames;
+    private static int lastFrame = -1, frames;
 
     // Null while nobody wants to know.
-    public static Action<Camera> BeforeFrame; // with the main camera, before any camera renders
-    public static CameraHandler BeforeMain; // right before Unity culls for it
-
-    /// <summary>Minigames can render without the main camera. What depends on it has to leave everything to the game then.</summary>
-    public static bool IsMainActive => Time.frameCount - mainFrame <= MainTimeout;
+    public static Action BeforeFrame; // once per frame, before any camera renders
+    public static CameraHandler BeforeCamera; // right before Unity culls for it
 
     public static void Install(Harmony harmony)
     {
         MethodInfo render = Require.Method(typeof(UniversalRenderPipeline), "RenderSingleCamera",
             typeof(ScriptableRenderContext), typeof(CameraData).MakeByRefType());
-        harmony.Patch(render, prefix: new HarmonyMethod(typeof(Cameras), nameof(BeforeCamera)));
+        harmony.Patch(render, prefix: new HarmonyMethod(typeof(Cameras), nameof(BeforeRenderSingleCamera)));
         RenderPipelineManager.beginContextRendering += BeforeRender;
     }
 
-    public static void Uninstall()
-    {
-        RenderPipelineManager.beginContextRendering -= BeforeRender;
-        mainFrame = -1000;
-    }
+    public static void Uninstall() => RenderPipelineManager.beginContextRendering -= BeforeRender;
 
+    /// <summary>Only for measuring. What is drawn must not depend on it.</summary>
     public static bool IsMain(Camera camera)
     {
         CameraMain main = GameMain.MainCamera;
         return main != null && main.camera == camera;
     }
 
+    // Also runs for each picture that the game takes with Camera.Render.
     private static void BeforeRender(ScriptableRenderContext context, List<Camera> cameras)
     {
-        foreach (Camera camera in cameras)
-        {
-            if (!IsMain(camera))
-                continue;
-            if (mainFrame != Time.frameCount)
-                frames++;
-            mainFrame = Time.frameCount;
-            BeforeFrame?.Invoke(camera);
-        }
+        if (lastFrame == Time.frameCount)
+            return;
+        lastFrame = Time.frameCount;
+        frames++;
+        BeforeFrame?.Invoke();
     }
 
-    private static void BeforeCamera(ref CameraData cameraData)
-    {
-        if (IsMain(cameraData.camera))
-            BeforeMain?.Invoke(ref cameraData);
-    }
+    private static void BeforeRenderSingleCamera(ref CameraData cameraData) => BeforeCamera?.Invoke(ref cameraData);
 
-    /// <summary>Frames of the main camera since the last call.</summary>
+    /// <summary>Frames that were rendered since the last call.</summary>
     public static int TakeFrames()
     {
         int result = frames;

@@ -12,9 +12,9 @@ using UnityEngine.Rendering.Universal.Internal;
 namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
-/// One list of lights for the main camera and all mirrors in its image. Every object refers to its lights by their
-/// place in the list of its own view, so the mirrors' objects are pointed to the main camera's list. Lights that only
-/// mirrors see are added at the end. The main camera's lights and their shadows stay where they are, so nothing
+/// One list of lights for the camera and all mirrors in its image. Every object refers to its lights by their
+/// place in the list of its own view, so the mirrors' objects are pointed to the camera's list. Lights that only
+/// mirrors see are added at the end. The camera's lights and their shadows stay where they are, so nothing
 /// has to be put back.
 /// </summary>
 internal static class MirrorLights
@@ -34,7 +34,7 @@ internal static class MirrorLights
     private static Vector4[] colors;
     private static float[] intensities, shadowIntensities;
     private static Light mainLight;
-    private static int limit, shared; // the main camera's
+    private static int limit, shared; // the camera's
 
     public static void Prepare()
     {
@@ -47,18 +47,18 @@ internal static class MirrorLights
             typeof(ForwardLights).Assembly.GetType("UnityEngine.Rendering.Universal.RenderingLayerUtils", throwOnError: true), "ToValidRenderingLayers"));
     }
 
-    /// <summary>Starts with the main camera's lights. Then Add for each mirror, and Upload before the first of them is drawn.</summary>
-    public static void Begin(in LightData main)
+    /// <summary>Starts with the camera's lights. Then Add for each mirror, and Upload before the first of them is drawn.</summary>
+    public static void Begin(in LightData outer)
     {
         limit = UniversalRenderPipeline.maxVisibleAdditionalLights;
         places.Clear();
         additional.Clear();
-        mainLight = main.mainLightIndex >= 0 ? main.visibleLights[main.mainLightIndex].light : null;
-        // Without any light of its own the main camera draws with shaders that have no lamps at all.
-        if (main.additionalLightsCount > 0)
-            for (int i = 0; i < main.visibleLights.Length && additional.Count < limit; i++)
-                if (i != main.mainLightIndex)
-                    Add(main.visibleLights[i].light);
+        mainLight = outer.mainLightIndex >= 0 ? outer.visibleLights[outer.mainLightIndex].light : null;
+        // Without any light of its own the camera draws with shaders that have no lamps at all.
+        if (outer.additionalLightsCount > 0)
+            for (int i = 0; i < outer.visibleLights.Length && additional.Count < limit; i++)
+                if (i != outer.mainLightIndex)
+                    Add(outer.visibleLights[i].light);
         shared = additional.Count;
     }
 
@@ -98,7 +98,7 @@ internal static class MirrorLights
         additional.Add(light);
     }
 
-    // The arrays URP has filled for the main camera, to be extended in place.
+    // The arrays URP has filled for the camera, to be extended in place.
     private static void Load(ScriptableRenderer renderer)
     {
         object source = forwardLights.GetValue(renderer);

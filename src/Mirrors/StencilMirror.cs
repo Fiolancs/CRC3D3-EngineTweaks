@@ -11,7 +11,7 @@ using UnityEngine.Rendering.Universal;
 namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
-/// Draws the mirrors straight into the main camera's image instead of textures. Once the main camera has its opaque
+/// Draws the mirrors straight into the camera's image instead of textures. Once the camera has its opaque
 /// objects and its sky, the visible part of a mirror's mesh is written to the stencil, the reflection is drawn where it is, and the
 /// depth of the mirror's surface is put back. So nothing hidden behind something in front of the mirror is ever shaded.
 ///
@@ -22,7 +22,7 @@ namespace CRC3D3_EngineTweaks.Mirrors;
 /// The last step also darkens the reflection where one looks straight at the mirror, because real ones reflect less there.
 /// In mirrors in mirrors that adds up.
 ///
-/// All views use the main camera's shadow maps: they are still bound, so there is nothing to do for them here.
+/// All views use the camera's shadow maps: they are still bound, so there is nothing to do for them here.
 /// </summary>
 internal static class StencilMirror
 {
@@ -43,25 +43,16 @@ internal static class StencilMirror
     private static readonly int alphaToMask = Shader.PropertyToID("_AlphaToMaskAvailable");
     private static readonly int projectionParams = Shader.PropertyToID("_ProjectionParams");
     private static readonly int[] viewDependent = [occlusionCut, faceOverdraw, hairMask];
-    private static readonly float[] mainValues = new float[viewDependent.Length]; // of these, to be put back
-    private static bool mainHidden;
+    private static readonly float[] outerValues = new float[viewDependent.Length]; // of these, to be put back
+    private static bool outerHidden;
     private static int openNames; // of the commands that have run, for after an error
     private static readonly List<ShaderTagId> litTags = [new("SRPDefaultUnlit"), new("UniversalForward"), new("UniversalForwardOnly")];
-
-    /// <summary>Mirrors in the main camera's view, to count how much of each can be seen. Those that are drawn are counted then.</summary>
-    public static readonly List<Mirror_2DandOculus> InView = [];
 
     private static Feature self;
     private static MirrorPass pass;
     private static PixelCounter counter;
     private static SetCameraFunction setCamera, setClipPlanes, setBillboards;
     private static AccessTools.StructFieldRef<CameraData, Matrix4x4> viewOf, projectionOf, jitterOf;
-
-    // The mirrors that are on in this frame. What is drawn for them is in MirrorTree, from the first one on that the
-    // game asks for until the main camera has drawn them.
-    private static HashSet<Mirror_2DandOculus> chosen;
-    private static int frame;
-    private static bool planned;
 
     private static readonly Stopwatch cpu = new();
     private static int drawn, skipped, deepest;
@@ -92,94 +83,29 @@ internal static class StencilMirror
         return (SetCameraFunction)Delegate.CreateDelegate(typeof(SetCameraFunction), method);
     }
 
-    private static void Fail(string reason)
-    {
-        MirrorTree.Clear();
-        self.Fail(reason);
-    }
-
     // ---- Which mirrors ----
-
-    /// <summary>Before any camera renders: the mirrors that are on.</summary>
-    public static void Choose(HashSet<Mirror_2DandOculus> mirrors)
-    {
-        chosen = mirrors;
-        frame = Time.frameCount;
-        planned = false;
-        MirrorTree.Clear();
-    }
-
-    public static void Uninstall()
-    {
-        InView.Clear();
-        Choose(null);
-    }
 
     /// <summary>What was visible of each mirror a few frames ago. Before the mirrors of this frame are chosen.</summary>
     public static void TakeCounts()
     {
         while (counter.Take(out long key, out int pixels))
-        {
             MirrorTree.SetCount(key, pixels);
-            MirrorViews.SetCount(key, pixels);
-        }
     }
 
-    /// <summary>The main camera is somewhere else, so the counts that are still on their way mean nothing.</summary>
-    public static void ForgetCounts() => counter.Forget();
-
-    /// <summary>
-    /// Asked for each mirror right before the game renders its texture for the main camera. If it returns true the main
-    /// camera draws this mirror later on.
-    /// </summary>
-    public static bool Take(Mirror_2DandOculus mirror, Camera screen)
+    /// <summary>Right before Unity culls for a camera.</summary>
+    public static void BeforeCamera(ref CameraData cameraData)
     {
-        if (chosen == null || frame != Time.frameCount)
-            return false;
-        if (!planned)
-        {
-            planned = true;
-            cpu.Start();
-            try
-            {
-                Plan(screen);
-            }
-            catch (Exception exception)
-            {
-                Fail(exception.ToString());
-            }
-            cpu.Stop();
-        }
-        return MirrorTree.Roots.Exists(root => root.Mirror == mirror);
-    }
-
-    private static void Plan(Camera screen)
-    {
-        using DebugTools.Zone zone = new("EngineTweaks.Mirrors.Plan");
-        if (!Native.CreateObjects())
-        {
-            Fail("could not create the Direct3D objects");
-            return;
-        }
-        MirrorTree.Build(screen, chosen);
-    }
-
-    /// <summary>Right before Unity culls for the main camera.</summary>
-    public static void BeforeMain(ref CameraData cameraData)
-    {
-        GpuTimer.Mirrors.Collect();
-        if ((MirrorTree.Roots.Count == 0 && InView.Count == 0) || frame != Time.frameCount)
-            return;
-        if (!Native.CreateObjects())
-        {
-            Fail("could not create the Direct3D objects");
-            return;
-        }
         cpu.Start();
-        MirrorViews.SwitchOff();
-        MirrorViews.HideSurfaces(MirrorTree.Roots);
+        using (new DebugTools.Zone("EngineTweaks.Mirrors.Plan"))
+            MirrorTree.Build(cameraData.camera);
+        if (MirrorTree.Roots.Count > 0)
+        {
+            if (!Native.CreateObjects())
+                throw new InvalidOperationException("could not create the Direct3D objects");
+            MirrorViews.HideSurfaces(MirrorTree.Roots);
+            cameraData.renderer.EnqueuePass(pass);
+        }
         cpu.Stop();
-        cameraData.renderer.EnqueuePass(pass);
     }
 
     // ---- Drawing ----
@@ -188,7 +114,8 @@ internal static class StencilMirror
     {
         public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
         {
-            if (MirrorTree.Roots.Count == 0 && InView.Count == 0)
+            // URP keeps the pass for the next camera if it does not get to it, so that one can have it twice.
+            if (MirrorTree.Roots.Count == 0)
                 return;
             // Without a view there is no time of ours to tell apart.
             bool drawsViews = MirrorTree.Drawn.Count > 0;
@@ -206,7 +133,7 @@ internal static class StencilMirror
             }
             catch (Exception exception)
             {
-                Fail(exception.ToString());
+                self.Fail(exception.ToString());
                 // Some of the commands may have run already, so all that they could have changed is put back.
                 commands.Clear();
                 DebugTools.EndOpen(commands, openNames);
@@ -219,83 +146,76 @@ internal static class StencilMirror
             cpu.Stop();
             if (drawsViews)
                 DebugTools.SubmitApart(context, renderingData.cameraData.renderer, "EngineTweaks.Mirrors.UnitySubmit");
-            // If the main camera renders again, its mirrors are chosen again.
             MirrorTree.Clear();
-            InView.Clear();
         }
     }
 
-    private static void Draw(ScriptableRenderContext context, CommandBuffer commands, ref RenderingData main)
+    private static void Draw(ScriptableRenderContext context, CommandBuffer commands, ref RenderingData outer)
     {
         using DebugTools.Zone zone = new("EngineTweaks.Mirrors.Record");
-        ScriptableRenderer renderer = main.cameraData.renderer;
+        ScriptableRenderer renderer = outer.cameraData.renderer;
         GpuTimer.Mirrors.Mark(commands, true);
         PixelCounter.Collect(commands);
-        MirrorViews.ShowSurfaces(); // the main camera's culling is done
-        SetView(commands, renderer, ref main.cameraData, 0);
-        StoreDepth(commands, MirrorTree.Roots);
-        DebugTools.Begin(commands, "EngineTweaks.Mirrors.CountHidden");
-        foreach (Mirror_2DandOculus mirror in InView)
-            if (mirror != null && !MirrorTree.Roots.Exists(root => root.Drawn && root.Mirror == mirror))
-                DrawCounted(commands, main.cameraData, mirror, MirrorStep.Count, mirror.GetInstanceID());
-        DebugTools.End(commands);
-        if (MirrorTree.Drawn.Count == 0)
-            return;
-
-        MirrorLights.Begin(main.lightData);
-        foreach (MirrorNode node in MirrorTree.Drawn)
-            Cull(context, node, main);
-        MirrorViews.ShowSurfaces();
-        MirrorLights.Upload(commands, renderer);
-
-        HideMain(commands, main.cameraData);
-        MirrorShader.SetReflectivity(commands, Reflectivity);
-        DrawReflections(context, commands, MirrorTree.Roots, ref main, 0);
+        MirrorViews.ShowSurfaces(); // the camera's culling is done
+        if (MirrorTree.Drawn.Count > 0)
+            PrepareViews(context, commands, outer);
+        SetView(commands, renderer, ref outer.cameraData, 0);
+        DrawMirrors(context, commands, MirrorTree.Roots, ref outer, 0);
     }
 
-    // What the shaders know about the main camera's view and must not use in a mirror.
-    private static void HideMain(CommandBuffer commands, in CameraData main)
+    private static void PrepareViews(ScriptableRenderContext context, CommandBuffer commands, in RenderingData outer)
+    {
+        MirrorLights.Begin(outer.lightData);
+        foreach (MirrorNode node in MirrorTree.Drawn)
+            Cull(context, node, outer);
+        MirrorViews.ShowSurfaces();
+        MirrorLights.Upload(commands, outer.cameraData.renderer);
+        HideOuter(commands, outer.cameraData);
+        MirrorShader.SetReflectivity(commands, Reflectivity);
+    }
+
+    // What the shaders know about the camera's view and must not use in a mirror.
+    private static void HideOuter(CommandBuffer commands, in CameraData outer)
     {
         for (int i = 0; i < viewDependent.Length; i++)
         {
-            mainValues[i] = Shader.GetGlobalFloat(viewDependent[i]);
+            outerValues[i] = Shader.GetGlobalFloat(viewDependent[i]);
             commands.SetGlobalFloat(viewDependent[i], 0);
         }
-        RenderTextureDescriptor size = main.cameraTargetDescriptor;
-        DecalTextures.HideDecals(commands, main.renderer, size.width, size.height);
+        RenderTextureDescriptor size = outer.cameraTargetDescriptor;
+        DecalTextures.HideDecals(commands, outer.renderer, size.width, size.height);
         // Last: after an error above, none of these commands ever run.
-        mainHidden = true;
+        outerHidden = true;
     }
 
-    private static void ShowMain(CommandBuffer commands, ScriptableRenderer renderer)
+    private static void ShowOuter(CommandBuffer commands, ScriptableRenderer renderer)
     {
-        if (!mainHidden)
+        if (!outerHidden)
             return;
-        mainHidden = false;
+        outerHidden = false;
         for (int i = 0; i < viewDependent.Length; i++)
-            commands.SetGlobalFloat(viewDependent[i], mainValues[i]);
+            commands.SetGlobalFloat(viewDependent[i], outerValues[i]);
         DecalTextures.ShowDecals(commands, renderer);
     }
 
     // Also after an error: the rest of the frame is the game's.
-    private static void Finish(CommandBuffer commands, ref CameraData main)
+    private static void Finish(CommandBuffer commands, ref CameraData outer)
     {
-        ShowMain(commands, main.renderer);
+        ShowOuter(commands, outer.renderer);
         GpuTimer.Mirrors.Mark(commands, false);
         commands.SetInvertCulling(false);
-        SetCamera(commands, main.renderer, ref main);
+        SetCamera(commands, outer.renderer, ref outer);
     }
 
-    // The main camera has been culled already.
-    private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData main)
+    // The camera has been culled already.
+    private static void Cull(ScriptableRenderContext context, MirrorNode node, in RenderingData outer)
     {
         using DebugTools.Zone zone = new("EngineTweaks.Mirrors.Cull");
-        Camera screen = main.cameraData.camera;
+        Camera screen = outer.cameraData.camera;
         Camera camera = MirrorViews.SetUpCamera(node.Index, node.Mirror, node.View, screen);
-        camera.targetTexture = screen.targetTexture; // for its size
         camera.cullingMatrix = MirrorMath.Cropped(node.View);
         node.Camera = camera;
-        node.Data = main;
+        node.Data = outer;
         ref CameraData cameraData = ref node.Data.cameraData;
         cameraData.camera = camera;
         cameraData.worldSpaceCameraPos = node.View.Eye;
@@ -304,9 +224,8 @@ internal static class StencilMirror
         projectionOf(ref cameraData) = camera.projectionMatrix;
         jitterOf(ref cameraData) = Matrix4x4.identity;
 
-        // The game registers the mirrors in the main camera's view itself.
-        if (node.Depth > 1)
-            NestedViews.Seen(node.Key, camera);
+        // Each view takes the game textures and time, so only once the mirror is really visible.
+        CullingViews.Update(node.ViewKey, camera, node.Depth > 1, MirrorTree.Memory.IsSeen(node.Key, Time.unscaledTime));
         MirrorViews.HideSurfaces(node.Children, node.Mirror);
         if (!camera.TryGetCullingParameters(out ScriptableCullingParameters parameters))
             throw new InvalidOperationException("no culling parameters for a mirror's camera");
@@ -330,25 +249,29 @@ internal static class StencilMirror
 
     private static bool HasSky(Camera camera) => camera.clearFlags == CameraClearFlags.Skybox && RenderSettings.skybox != null;
 
-    // Nothing else has drawn these surfaces, and one mirror can be in front of another. So all of them come before anything
-    // is counted or drawn in a view.
-    private static void StoreDepth(CommandBuffer commands, List<MirrorNode> mirrors)
+    private static void DrawCounted(CommandBuffer commands, in CameraData view, MirrorNode mirror, MirrorStep step)
     {
-        foreach (MirrorNode mirror in mirrors)
-            if (mirror.Drawn)
-                MirrorShader.Draw(commands, mirror.Mirror, MirrorStep.DepthPrepass);
-    }
-
-    private static void DrawCounted(CommandBuffer commands, in CameraData view, Mirror_2DandOculus mirror, MirrorStep step, long key)
-    {
-        counter.Begin(commands, key, view.cameraTargetDescriptor.msaaSamples);
-        MirrorShader.Draw(commands, mirror, step);
+        counter.Begin(commands, mirror.Key, view.cameraTargetDescriptor.msaaSamples);
+        MirrorShader.Draw(commands, mirror.Mirror, step);
         PixelCounter.End(commands);
     }
 
-    // After StoreDepth, in the view that it has set, and leaves that set. Depth is that of the view, 0 for the main camera's.
-    private static void DrawReflections(ScriptableRenderContext context, CommandBuffer commands, List<MirrorNode> mirrors, ref RenderingData view, int depth)
+    // In the view that SetView has set, and leaves that set. Depth is that of the view, 0 for the camera's.
+    private static void DrawMirrors(ScriptableRenderContext context, CommandBuffer commands, List<MirrorNode> mirrors, ref RenderingData view, int depth)
     {
+        if (mirrors.Count == 0)
+            return;
+        // Nothing else has drawn these surfaces, and one mirror can be in front of another. So all of them come before
+        // anything is counted or drawn.
+        foreach (MirrorNode mirror in mirrors)
+            if (mirror.Drawn)
+                MirrorShader.Draw(commands, mirror.Mirror, MirrorStep.DepthPrepass);
+        DebugTools.Begin(commands, "EngineTweaks.Mirrors.CountHidden");
+        foreach (MirrorNode mirror in mirrors)
+            if (!mirror.Drawn)
+                DrawCounted(commands, view.cameraData, mirror, MirrorStep.Count);
+        DebugTools.End(commands);
+
         ScriptableRenderer renderer = view.cameraData.renderer;
         Color background = view.cameraData.camera.backgroundColor.linear;
         background.a = 1;
@@ -359,7 +282,7 @@ internal static class StencilMirror
             if (DebugTools.HasNames)
                 DebugTools.Begin(commands, $"EngineTweaks.Mirrors.View {mirror.Mirror.name}, depth {mirror.ShownDepth}");
             MirrorShader.SetBackground(commands, background);
-            DrawCounted(commands, view.cameraData, mirror.Mirror, MirrorStep.Enter, mirror.Key);
+            DrawCounted(commands, view.cameraData, mirror, MirrorStep.Enter);
             MirrorShader.Draw(commands, mirror.Mirror, MirrorStep.Clear);
             DrawContents(context, commands, mirror);
             SetView(commands, renderer, ref view.cameraData, depth);
@@ -398,11 +321,7 @@ internal static class StencilMirror
         DebugTools.End(commands);
 
         SetView(commands, renderer, ref data.cameraData, node.Depth); // the sky has its own
-        StoreDepth(commands, node.Children);
-        foreach (MirrorNode child in node.Children)
-            if (!child.Drawn)
-                DrawCounted(commands, data.cameraData, child.Mirror, MirrorStep.Count, child.Key);
-        DrawReflections(context, commands, node.Children, ref data, node.Depth);
+        DrawMirrors(context, commands, node.Children, ref data, node.Depth);
 
         DebugTools.Begin(commands, "EngineTweaks.Mirrors.Transparent");
         commands.SetGlobalVector(passData, default);
@@ -437,7 +356,7 @@ internal static class StencilMirror
         Flush(context, commands);
     }
 
-    // Depth: of the view, 0 for the main camera's. Two reflections turn the triangles back the right way.
+    // Depth: of the view, 0 for the camera's. Two reflections turn the triangles back the right way.
     private static void SetView(CommandBuffer commands, ScriptableRenderer renderer, ref CameraData cameraData, int depth)
     {
         commands.SetInvertCulling(depth % 2 == 1);
@@ -506,7 +425,7 @@ internal static class StencilMirror
         cpu.Reset();
     }
 
-    // ---- What the main camera's renderer draws ----
+    // ---- What the camera's renderer draws ----
 
     private sealed class RendererParts
     {

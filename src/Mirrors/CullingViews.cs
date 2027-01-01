@@ -6,19 +6,19 @@ using UnityEngine;
 namespace CRC3D3_EngineTweaks.Mirrors;
 
 /// <summary>
-/// The game's culling only knows its own views. It hides rooms that are only seen in a
-/// mirror inside a mirror, unless those views are registered with it like the game registers its mirrors.
+/// The game's culling only knows its own views. It hides rooms that are only seen in a mirror, unless the views through
+/// mirrors are registered with it.
 /// </summary>
-internal static class NestedViews
+internal static class CullingViews
 {
-    private const int MaxViews = 8; // each draws the rooms once more
+    private const int MaxNested = 8; // mirrors in mirrors, each draws the rooms once more
     private const float Timeout = 1f; // seconds, also until the next try. Same as for the game's mirrors.
 
     private sealed class View : IOcclusionViewSource
     {
         public Camera Camera; // only a name for the view, it never renders
         public long Key;
-        public bool Registered;
+        public bool Nested, Registered;
         public float LastSeen, NextTry;
         private Matrix4x4 view, projection;
         private float fieldOfView;
@@ -50,22 +50,26 @@ internal static class NestedViews
     private static readonly Stack<Camera> spare = [];
     private static OcclusionCullingMgr manager;
 
-    /// <summary>For each view that is rendered, with its camera set up.</summary>
-    public static void Seen(long key, Camera camera)
+    /// <summary>
+    /// For each view that is rendered, with its camera set up. Nested: a mirror in a mirror. Seen: if not, it only follows
+    /// the camera until it times out.
+    /// </summary>
+    public static void Update(long key, Camera camera, bool nested, bool seen)
     {
         View view = views.Find(view => view.Key == key);
         if (view == null)
         {
-            if (views.Count >= MaxViews)
+            if (!seen || (nested && views.FindAll(view => view.Nested).Count >= MaxNested))
                 return;
-            views.Add(view = new View { Key = key, Camera = NewCamera() });
+            views.Add(view = new View { Key = key, Camera = NewCamera(), Nested = nested });
         }
         view.Set(camera);
-        view.LastSeen = Time.unscaledTime;
+        if (seen)
+            view.LastSeen = Time.unscaledTime;
     }
 
     /// <summary>Once per frame, before anything renders.</summary>
-    public static void Update()
+    public static void Register()
     {
         OcclusionCullingMgr current = OcclusionCullingMgr.Instance;
         if (!ReferenceEquals(current, manager))
@@ -113,6 +117,6 @@ internal static class NestedViews
             if (camera != null)
                 return camera;
         }
-        return ModObject.NewCamera("Nested mirror view");
+        return ModObject.NewCamera("Mirror view");
     }
 }

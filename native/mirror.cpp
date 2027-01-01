@@ -25,7 +25,7 @@ PixelCounters counters;
 struct PreparedCount
 {
     PixelCounters::Ticket ticket;
-    UINT samples;
+    std::uint32_t samples;
 };
 PreparedCount prepared[RING_SIZE];
 int nextPrepared;
@@ -72,8 +72,8 @@ void __stdcall OnMirrorEvent(int id, void* data)
 
 #define EXPORT extern "C" __declspec(dllexport)
 
-EXPORT void* MirrorGetRenderEvent() { return (void*)&OnMirrorEvent; }
-EXPORT int MirrorGetVersion() { return 4; } // same as in Native.cs
+EXPORT void* MirrorGetRenderEvent(void) { return (void*)&OnMirrorEvent; }
+EXPORT int MirrorGetVersion(void) { return 5; } // same as in Native.cs
 
 // Any texture of the device will do. Once, before the first event. Returns 0 if it fails.
 EXPORT int MirrorCreate(ID3D11Resource* texture)
@@ -89,22 +89,19 @@ EXPORT int MirrorCreate(ID3D11Resource* texture)
 }
 
 // A counter of visible pixels, for one user. Returns -1 if there are too many.
-EXPORT int CounterCreate() { return counters.Create(); }
+EXPORT int CounterCreate(void) { return counters.Create(); }
 
 // Returns the index for BEGIN_COUNT, which counts everything that is drawn until END_COUNT. Samples: per pixel.
-EXPORT int CounterPrepare(int counter, INT64 key, int samples)
+EXPORT int CounterPrepare(int counter, std::int64_t key, int samples)
 {
     const int index = nextPrepared;
     nextPrepared = (nextPrepared + 1) % RING_SIZE;
-    prepared[index] = {counters.NewTicket(counter, key), UINT(samples)};
+    prepared[index] = {counters.NewTicket(counter, key), std::uint32_t(samples)};
     return index;
 }
 
 // How many pixels were visible, a few frames ago. The oldest first. Returns 0 if there is no other.
-EXPORT int CounterTake(int counter, INT64* key, int* pixels) { return counters.Take(counter, key, pixels); }
-
-// The camera is somewhere else now: what was drawn until now is not counted. Other counters keep theirs.
-EXPORT void CounterForget(int counter) { counters.Forget(counter); }
+EXPORT int CounterTake(int counter, std::int64_t* key, int* pixels) { return counters.Take(counter, key, pixels); }
 
 // GPU time in milliseconds of everything between the time events of a clock since the last call, and how many pairs that were.
 EXPORT int MirrorTakeTime(int clock, float* ms) { return timers.Take(clock, ms); }
