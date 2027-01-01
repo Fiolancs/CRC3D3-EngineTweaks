@@ -20,7 +20,7 @@ internal static class MirrorViews
 {
     public static readonly int MainTex = Shader.PropertyToID("_MainTex");
 
-    private static readonly List<(Renderer Renderer, bool WasOff)> hiddenSurfaces = [];
+    private static readonly Dictionary<Renderer, bool> hiddenSurfaces = []; // and whether it was off before
     private static readonly Vector3[] corners = new Vector3[4]; // what See found, in order around the mirror
     private static readonly Dictionary<int, Camera> cameras = [];
     private static readonly float[] cullDistances = new float[32];
@@ -43,14 +43,14 @@ internal static class MirrorViews
     public static float MaxDistance;
     /// <summary>Seconds that a mirror stays on after it was last seen.</summary>
     public static float HideDelay;
-    /// <summary>Logs every mirror that goes on or off, and every one that is seen in another.</summary>
+    /// <summary>Logs every mirror that goes on or off.</summary>
     public static bool LogChanges;
 
     public static void Install(Feature owner)
     {
         self = owner;
         Type type = typeof(Mirror_2DandOculus);
-        FieldInfo Field(string name) => AccessTools.Field(type, name) ?? throw new MissingFieldException(type.Name, name);
+        FieldInfo Field(string name) => Require.Field(type, name);
         enabledMirrors = Field("s_EnabledMirrors");
         mirrorRenderer = Field("m_My_Render");
         onMaterial = Field("m_OnMaterial");
@@ -97,7 +97,6 @@ internal static class MirrorViews
             return;
         try
         {
-            GpuTimer.Mirrors.Collect();
             CullingViews.Register();
             MirrorTree.Memory.Delay = HideDelay;
             StencilMirror.TakeCounts();
@@ -156,11 +155,11 @@ internal static class MirrorViews
     /// Before the culling for a view: leaves out the surface of every mirror that gets a reflection there, and that of
     /// the mirror the view is seen through. Until the next view, or ShowSurfaces.
     /// </summary>
-    public static void HideSurfaces(List<MirrorNode> mirrors, Mirror_2DandOculus self = null)
+    public static void HideSurfaces(List<MirrorNode> mirrors, Mirror_2DandOculus seenThrough = null)
     {
         ShowSurfaces();
-        if (self != null)
-            HideSurface(self);
+        if (seenThrough != null)
+            HideSurface(seenThrough);
         foreach (MirrorNode node in mirrors)
             if (node.Drawn)
                 HideSurface(node.Mirror);
@@ -168,9 +167,9 @@ internal static class MirrorViews
 
     private static void HideSurface(Mirror_2DandOculus mirror)
     {
-        Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
-        if (HiddenRenderers.Cover(renderer, out bool wasOff))
-            hiddenSurfaces.Add((renderer, wasOff));
+        Renderer renderer = SurfaceOf(mirror).Renderer;
+        // Only the first time: after that it is off because of us.
+        hiddenSurfaces.TryAdd(renderer, HiddenRenderers.Cover(renderer));
     }
 
     public static void ShowSurfaces()
@@ -204,7 +203,7 @@ internal static class MirrorViews
         camera.farClipPlane = screen.farClipPlane;
         camera.fieldOfView = screen.fieldOfView;
         camera.aspect = screen.aspect;
-        camera.cullingMask = OverdrawFaceCameraUtility.AddFaceLayerIfNeeded((int)layerMask.GetValue(mirror));
+        camera.cullingMask = OverdrawFaceCameraUtility.AddFaceLayerIfNeeded(MaskOf(mirror));
         for (int i = 0; i < cullDistances.Length; i++)
             cullDistances[i] = view.MaxDistance;
         camera.layerCullDistances = cullDistances;
@@ -289,10 +288,10 @@ internal static class MirrorViews
         List<MirrorNode> found = [];
         foreach (Mirror_2DandOculus mirror in (List<Mirror_2DandOculus>)enabledMirrors.GetValue(null))
         {
-            if (mirror == null || mirror == parent?.Mirror || (bool)configOff.GetValue(mirror) || (Material)onMaterial.GetValue(mirror) == null)
+            if (mirror == null || mirror == parent?.Mirror || (bool)configOff.GetValue(mirror))
                 continue;
-            Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
-            if (renderer == null || (mask & (1 << renderer.gameObject.layer)) == 0
+            (Renderer renderer, Material material) = SurfaceOf(mirror);
+            if (renderer == null || material == null || (mask & (1 << renderer.gameObject.layer)) == 0
                 || (view.MaxDistance > 0 && NearestDepth(view, renderer.bounds) > view.MaxDistance))
                 continue;
             float share = See(view, mirror, renderer, out Vector4 window, out Vector4[] outline);

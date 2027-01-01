@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Bg.OcclusionCulling;
+using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
 
 namespace CRC3D3_EngineTweaks.Profiling;
@@ -17,8 +17,8 @@ internal static class RoomChanges
     {
         foreach (Type type in new[] { typeof(OccludeeGroup_Visible), typeof(OccludeeGroup_Swap) })
         {
-            harmony.Patch(AccessTools.DeclaredMethod(type, "OnOcclusionVisible"), postfix: new HarmonyMethod(typeof(RoomChanges), nameof(AfterShow)));
-            harmony.Patch(AccessTools.DeclaredMethod(type, "OnOcclusionHidden"), postfix: new HarmonyMethod(typeof(RoomChanges), nameof(AfterHide)));
+            harmony.Patch(Require.Method(type, "OnOcclusionVisible"), postfix: new HarmonyMethod(typeof(RoomChanges), nameof(AfterShow)));
+            harmony.Patch(Require.Method(type, "OnOcclusionHidden"), postfix: new HarmonyMethod(typeof(RoomChanges), nameof(AfterHide)));
         }
     }
 

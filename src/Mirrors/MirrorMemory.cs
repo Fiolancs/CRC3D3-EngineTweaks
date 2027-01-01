@@ -85,7 +85,6 @@ internal sealed class MirrorMemory
         CameBack?.Invoke(key, unseen);
     }
 
-    /// <summary>The camera is somewhere else.</summary>
     public void Forget() => known.Clear();
 
     /// <summary>Forgets those that are not in view any more, if there are many.</summary>

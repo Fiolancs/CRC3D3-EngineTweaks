@@ -6,7 +6,6 @@ using System.Reflection.Emit;
 using CRC3D3_EngineTweaks.Common;
 using CRC3D3_EngineTweaks.Mirrors;
 using HarmonyLib;
-using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
@@ -65,7 +64,7 @@ internal static class Profile
 
     private static bool isMain;
 
-    private static void BeforeCamera(ref CameraData cameraData) => isMain = Cameras.IsMain(cameraData.camera);
+    private static void BeforeCamera(ref CameraData cameraData) => isMain = DebugTools.IsMain(cameraData.camera);
 
     // Unity's own methods are so short that they can be compiled into their callers, where a patch would not see them.
     private static IEnumerable<CodeInstruction> ReplaceCalls(IEnumerable<CodeInstruction> code)
@@ -135,7 +134,7 @@ internal static class Profile
         Write("CPU, scripts", Table(CpuTimes.Of(CpuTimes.Kind.Script), frames, MostScripts));
     }
 
-    private static bool IsOurs(string name) => name.StartsWith(DebugTools.Ours, StringComparison.Ordinal);
+    private static bool IsOurs(string name) => name.StartsWith("EngineTweaks.", StringComparison.Ordinal);
 
     // Times and how often, for an average frame. The longest first.
     private static string Table(IEnumerable<(string Name, double Ms, int Count)> rows, int frames, int most) =>

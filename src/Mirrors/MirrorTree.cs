@@ -41,10 +41,9 @@ internal static class MirrorTree
 
     private static readonly HashSet<long> drawnBefore = [];
     private static readonly Dictionary<int, KnownCamera> knownCameras = []; // by instance ID
-    // Only for the log: what the keys are, and which mirrors were seen in which.
-    private record struct Named(Mirror_2DandOculus Mirror, Mirror_2DandOculus Outer, string Camera, int ShownDepth);
+    // Only for the log: what the keys are.
+    private record struct Named(Mirror_2DandOculus Mirror, string Camera, int ShownDepth);
     private static readonly Dictionary<long, Named> named = [];
-    private static readonly HashSet<(int Outer, int Inner)> pairs = [];
     private static readonly List<MirrorNode> waiting = [];
 
     /// <summary>What could be seen of each mirror.</summary>
@@ -101,8 +100,7 @@ internal static class MirrorTree
             Drawn.Add(node);
             MirrorView from = node.Parent?.View ?? viewer;
             node.View = MirrorViews.Through(from, node.Mirror, node.Window, node.Outline, node.Corners);
-            // None deeper is ever drawn. For the log they are counted all the same, to find out which there are.
-            if (node.Depth >= MirrorViews.MaxDepth && !MirrorViews.LogChanges)
+            if (node.Depth >= MirrorViews.MaxDepth)
                 continue;
             foreach (MirrorNode child in MirrorViews.FindIn(node.View, MirrorViews.MaskOf(node.Mirror), node))
                 Add(child, node.Children, node.Key, node.ViewKey, pixels, camera);
@@ -127,14 +125,17 @@ internal static class MirrorTree
         node.ViewKey = KnownCamera.KeyInside(outerViewKey, id);
         if (MirrorViews.LogChanges)
             Name(node, camera);
-        bool large = IsLargeEnough(node, node.Share * screenPixels);
         // No more of it can be visible than its size, so a small one isn't even counted.
-        if (large || MirrorViews.LogChanges)
-            mirrors.Add(node);
-        if (large && node.Depth <= MirrorViews.MaxDepth && !Memory.IsHidden(node.Key, LimitOf(node), Time.unscaledTime))
-            waiting.Add(node);
-        else
+        if (!IsLargeEnough(node, node.Share * screenPixels))
+        {
             Skipped++;
+            return;
+        }
+        mirrors.Add(node);
+        if (Memory.IsHidden(node.Key, LimitOf(node), Time.unscaledTime))
+            Skipped++;
+        else
+            waiting.Add(node);
     }
 
     // Those in the camera's view before all others.
@@ -170,12 +171,7 @@ internal static class MirrorTree
     }
 
     /// <summary>How many pixels of a mirror were visible a few frames ago, whether it was drawn or not.</summary>
-    public static void SetCount(long key, int pixels)
-    {
-        Memory.SetCount(key, pixels, Time.unscaledTime);
-        if (MirrorViews.LogChanges && pixels > 0)
-            LogPair(key, pixels);
-    }
+    public static void SetCount(long key, int pixels) => Memory.SetCount(key, pixels, Time.unscaledTime);
 
     /// <summary>Once per frame, after all counts.</summary>
     public static void Trim()
@@ -191,7 +187,7 @@ internal static class MirrorTree
     {
         if (named.Count > MaxNames)
             named.Clear();
-        named[node.Key] = new Named(node.Mirror, node.Parent?.Mirror, camera.name, node.ShownDepth);
+        named[node.Key] = new Named(node.Mirror, camera.name, node.ShownDepth);
     }
 
     private static void LogOff(long key, float unseen) => LogChange(key, $"off, not seen for {unseen:0.00} s");
@@ -202,13 +198,5 @@ internal static class MirrorTree
     {
         if (MirrorViews.LogChanges && named.TryGetValue(key, out Named node) && node.Mirror != null)
             Feature.Log.LogInfo($"Mirror '{node.Mirror.name}', camera '{node.Camera}', depth {node.ShownDepth}: {change}");
-    }
-
-    private static void LogPair(long key, int pixels)
-    {
-        if (!named.TryGetValue(key, out Named node) || node.Mirror == null || node.Outer == null
-            || !pairs.Add((node.Outer.GetInstanceID(), node.Mirror.GetInstanceID())))
-            return;
-        Feature.Log.LogInfo($"Mirror pair: '{node.Mirror.name}' at {node.Mirror.transform.position} is seen in '{node.Outer.name}' at {node.Outer.transform.position}, {pixels} pixels, depth {node.ShownDepth}");
     }
 }

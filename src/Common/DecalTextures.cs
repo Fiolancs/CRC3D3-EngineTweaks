@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using HarmonyLib;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -40,7 +39,7 @@ internal static class DecalTextures
         feature = null;
         if (renderer is not UniversalRenderer)
             return null;
-        rendererFeatures ??= Require(AccessTools.Property(typeof(ScriptableRenderer), "rendererFeatures"), "ScriptableRenderer.rendererFeatures");
+        rendererFeatures ??= Require.Property(typeof(ScriptableRenderer), "rendererFeatures");
         foreach (ScriptableRendererFeature candidate in (List<ScriptableRendererFeature>)rendererFeatures.GetValue(renderer))
             if (candidate != null && candidate.GetType().Name == "DecalRendererFeature")
                 feature = candidate;
@@ -53,8 +52,8 @@ internal static class DecalTextures
         if (!HasDecals(renderer))
             return;
         // Now, so that ShowDecals can't fail when they are hidden already.
-        decalPass ??= Require(AccessTools.Field(feature.GetType(), "m_DBufferRenderPass"), "DecalRendererFeature.m_DBufferRenderPass");
-        decalTextures ??= Require(AccessTools.Property(decalPass.FieldType, "dBufferColorHandles"), "DBufferRenderPass.dBufferColorHandles");
+        decalPass ??= Require.Field(feature.GetType(), "m_DBufferRenderPass");
+        decalTextures ??= Require.Property(decalPass.FieldType, "dBufferColorHandles");
         Ensure(width, height);
         commands.SetGlobalTexture(DBuffer0, albedoAndMask);
         commands.SetGlobalTexture(DBuffer1, normal);
@@ -112,6 +111,4 @@ internal static class DecalTextures
         texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
         return texture;
     }
-
-    private static T Require<T>(T member, string name) where T : MemberInfo => member ?? throw new MissingMemberException(name);
 }

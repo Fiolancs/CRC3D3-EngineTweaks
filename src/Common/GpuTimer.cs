@@ -38,8 +38,6 @@ internal sealed class GpuTimer
 
     public void Mark(ScriptableRenderContext context, bool begin)
     {
-        if (!DebugTools.On)
-            return;
         CommandBuffer commands = CommandBufferPool.Get("GPU time");
         Mark(commands, begin);
         context.ExecuteCommandBuffer(commands);
@@ -53,8 +51,6 @@ internal sealed class GpuTimer
 
     private float Take()
     {
-        if (Native.RenderEvent == IntPtr.Zero)
-            return 0;
         takeTime ??= Native.Load<TakeTimeFunction>("MirrorTakeTime");
         takeTime(clock, out float ms);
         return ms;

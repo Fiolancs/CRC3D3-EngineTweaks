@@ -23,14 +23,11 @@ internal static class Mods
     /// </summary>
     public static bool On = true;
 
-    private static Settings settings;
-
     public static Feature Mirrors { get; private set; }
     private static Feature frameRate, hiddenCharacters, mapSetup, mapPreload, groupedItems, boneSearch, finalOutfits;
 
-    public static void Configure(Settings newSettings, string id, string pluginFolder, ManualLogSource logger)
+    public static void Configure(Settings settings, string id, string pluginFolder, ManualLogSource logger)
     {
-        settings = newSettings;
         folder = pluginFolder;
         Feature.Configure(id, logger);
         DebugTools.ConnectRenderDoc();
@@ -67,7 +64,6 @@ internal static class Mods
     public static void ResetCounts()
     {
         DebugTools.Reset();
-        Cameras.TakeFrames();
         MirrorViews.ResetCounts();
         // If an update of the game removed what it needs, even this would throw.
         if (hiddenCharacters.Works)
@@ -104,10 +100,7 @@ internal static class Mods
         Feature.Log.LogInfo(left.Length == 0 ? "No patches left, this is the stock game" : $"Patches that could not be removed: {string.Join(", ", left)}");
     }
 
-    public static string Describe()
-    {
-        int frames = Math.Max(1, Cameras.TakeFrames());
-        return (Mirrors.Works ? $"mirrors: {MirrorViews.Describe(frames)}" : "mirrors: the game's")
-            + (hiddenCharacters.Works ? $" | characters: {HiddenCharacters.Describe()}" : " | characters: the game's");
-    }
+    public static string Describe(int frames) =>
+        (Mirrors.Works ? $"mirrors: {MirrorViews.Describe(frames)}" : "mirrors: the game's")
+        + (hiddenCharacters.Works ? $" | characters: {HiddenCharacters.Describe()}" : " | characters: the game's");
 }

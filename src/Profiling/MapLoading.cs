@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
 using CRC3D3_EngineTweaks.Common;
 using CrcMove;
 using HarmonyLib;

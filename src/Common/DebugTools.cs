@@ -4,6 +4,7 @@ using System.Reflection;
 using BepInEx;
 using BepInEx.Bootstrap;
 using HarmonyLib;
+using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
@@ -107,18 +108,6 @@ internal static class DebugTools
 
     // ---- For our own code ----
 
-    /// <summary>What the names of all our own regions and zones start with.</summary>
-    public const string Ours = "EngineTweaks.";
-
-    /// <summary>Whose code a type is, as the beginning of a name.</summary>
-    public static string OwnerOf(Type type)
-    {
-        string assembly = type.Assembly.GetName().Name;
-        if (type.Assembly == typeof(DebugTools).Assembly)
-            return Ours;
-        return assembly.StartsWith("Unity", StringComparison.Ordinal) ? "Unity." : "CRC3D3.";
-    }
-
     /// <summary>
     /// Only with the profile: makes Unity work through all that was recorded so far, which it otherwise does at the end of
     /// the camera in one go, so that the time of it can be told apart. URP's own debug views do the same inside a pass.
@@ -168,7 +157,7 @@ internal static class DebugTools
     // Nothing can be submitted inside a native render pass. It is a setting of the game that never changes.
     private static bool FindRenderPasses(ScriptableRenderer renderer)
     {
-        bool found = (bool)(AccessTools.Field(typeof(ScriptableRenderer), "useRenderPassEnabled") ?? throw new MissingFieldException("useRenderPassEnabled")).GetValue(renderer);
+        bool found = (bool)Require.Field(typeof(ScriptableRenderer), "useRenderPassEnabled").GetValue(renderer);
         if (found)
             Feature.Log.LogWarning("Profiling: the game uses native render passes, so the submit of the mirrors is not measured apart");
         return found;
@@ -206,9 +195,15 @@ internal static class DebugTools
 
     // ---- The game's cameras ----
 
+    public static bool IsMain(Camera camera)
+    {
+        CameraMain main = GameMain.MainCamera;
+        return main != null && main.camera == camera;
+    }
+
     private static void BeforeCamera(ScriptableRenderContext context, ref CameraData cameraData)
     {
-        if (!Cameras.IsMain(cameraData.camera))
+        if (!IsMain(cameraData.camera))
             return;
         mainCpu.Start();
         mainZone = new Zone("Unity.RenderSingleCamera, main camera");
@@ -218,7 +213,7 @@ internal static class DebugTools
     // Also runs when the game's code throws.
     private static void AfterCamera(ScriptableRenderContext context, ref CameraData cameraData)
     {
-        if (!Cameras.IsMain(cameraData.camera))
+        if (!IsMain(cameraData.camera))
             return;
         GpuTimer.MainCamera.Mark(context, false);
         mainZone.Dispose();
@@ -251,8 +246,7 @@ internal static class DebugTools
         if (!On)
             return;
         GpuTimer.MainCamera.Collect();
-        if (StockMirrors)
-            GpuTimer.Mirrors.Collect();
+        GpuTimer.Mirrors.Collect();
     }
 
     public static string Describe(int frames)

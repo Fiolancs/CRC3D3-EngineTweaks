@@ -61,9 +61,11 @@ internal static class ScriptTimes
 
     private static void Measure(Harmony harmony, MethodInfo method)
     {
-        clocks[method] = CpuTimes.Add($"{DebugTools.OwnerOf(method.DeclaringType)}{method.DeclaringType.Name}.{method.Name}", CpuTimes.Kind.Script);
+        clocks[method] = CpuTimes.Add($"{OwnerOf(method.DeclaringType)}{method.DeclaringType.Name}.{method.Name}", CpuTimes.Kind.Script);
         harmony.Patch(method, transpiler: new HarmonyMethod(typeof(ScriptTimes), nameof(AddClock)));
     }
+
+    private static string OwnerOf(Type type) => type.Assembly.GetName().Name.StartsWith("Unity", StringComparison.Ordinal) ? "Unity." : "CRC3D3.";
 
     // Begin(clock); try { the method } finally { End(clock); }
     // Not a prefix and a finalizer: those would have to look up the clock in every call.

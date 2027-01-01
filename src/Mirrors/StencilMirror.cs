@@ -395,7 +395,8 @@ internal static class StencilMirror
     {
         if (!CanLimit(node.Data.cameraData))
             return;
-        Vector4 area = PixelsOf(node.View.Window, node.Data.cameraData, RectangleMargin);
+        RenderTextureDescriptor size = node.Data.cameraData.cameraTargetDescriptor;
+        Vector4 area = MirrorMath.Pixels(node.View.Window, size.width, size.height, RectangleMargin);
         commands.EnableScissorRect(Rect.MinMaxRect(area.x, area.y, area.z, area.w));
     }
 
@@ -405,12 +406,6 @@ internal static class StencilMirror
     {
         CameraData copy = cameraData;
         return copy.GetGPUProjectionMatrix().m11 < 0;
-    }
-
-    private static Vector4 PixelsOf(Vector4 window, in CameraData cameraData, int margin)
-    {
-        RenderTextureDescriptor size = cameraData.cameraTargetDescriptor;
-        return MirrorMath.Pixels(window, size.width, size.height, margin);
     }
 
     /// <summary>Milliseconds since the last reset.</summary>
@@ -439,10 +434,10 @@ internal static class StencilMirror
 
         public static void Prepare()
         {
-            opaquePass = AccessTools.Field(typeof(UniversalRenderer), "m_RenderOpaqueForwardPass") ?? throw new MissingFieldException("m_RenderOpaqueForwardPass");
-            transparentPass = AccessTools.Field(typeof(UniversalRenderer), "m_RenderTransparentForwardPass") ?? throw new MissingFieldException("m_RenderTransparentForwardPass");
-            filtering = AccessTools.Field(opaquePass.FieldType, "m_FilteringSettings") ?? throw new MissingFieldException("m_FilteringSettings");
-            features = AccessTools.Property(typeof(ScriptableRenderer), "rendererFeatures") ?? throw new MissingMemberException("rendererFeatures");
+            opaquePass = Require.Field(typeof(UniversalRenderer), "m_RenderOpaqueForwardPass");
+            transparentPass = Require.Field(typeof(UniversalRenderer), "m_RenderTransparentForwardPass");
+            filtering = Require.Field(opaquePass.FieldType, "m_FilteringSettings");
+            features = Require.Property(typeof(ScriptableRenderer), "rendererFeatures");
         }
 
         public static RendererParts Of(ScriptableRenderer renderer)

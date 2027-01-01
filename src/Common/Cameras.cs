@@ -16,7 +16,7 @@ internal static class Cameras
 {
     public delegate void CameraHandler(ref CameraData cameraData);
 
-    private static int lastFrame = -1, frames;
+    private static int lastFrame = -1;
 
     // Null while nobody wants to know.
     public static Action BeforeFrame; // once per frame, before any camera renders
@@ -32,30 +32,14 @@ internal static class Cameras
 
     public static void Uninstall() => RenderPipelineManager.beginContextRendering -= BeforeRender;
 
-    /// <summary>Only for measuring. What is drawn must not depend on it.</summary>
-    public static bool IsMain(Camera camera)
-    {
-        CameraMain main = GameMain.MainCamera;
-        return main != null && main.camera == camera;
-    }
-
     // Also runs for each picture that the game takes with Camera.Render.
     private static void BeforeRender(ScriptableRenderContext context, List<Camera> cameras)
     {
         if (lastFrame == Time.frameCount)
             return;
         lastFrame = Time.frameCount;
-        frames++;
         BeforeFrame?.Invoke();
     }
 
     private static void BeforeRenderSingleCamera(ref CameraData cameraData) => BeforeCamera?.Invoke(ref cameraData);
-
-    /// <summary>Frames that were rendered since the last call.</summary>
-    public static int TakeFrames()
-    {
-        int result = frames;
-        frames = 0;
-        return result;
-    }
 }

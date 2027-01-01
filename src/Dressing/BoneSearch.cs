@@ -24,7 +24,7 @@ internal static class BoneSearch
 
     public static void Install(Feature owner)
     {
-        IDictionary patterns = (IDictionary)AccessTools.DeclaredField(typeof(DynamicBoneMgr), "BoneTypeSearchNameDic").GetValue(null);
+        IDictionary patterns = (IDictionary)Require.Field(typeof(DynamicBoneMgr), "BoneTypeSearchNameDic").GetValue(null);
         (BoneType, string)[] found = [.. patterns.Cast<object>().Select(entry => Traverse.Create(entry)).Select(entry =>
             ((BoneType)Convert.ToInt32(entry.Property("Key").GetValue()), entry.Property("Value").GetValue<string>()))];
         if (!found.SequenceEqual(expected))
@@ -43,9 +43,12 @@ internal static class BoneSearch
 
     private static BoneType TypeOf(string name)
     {
-        if (!name.Contains(Physics))
+        int start = name.IndexOf(Physics, StringComparison.Ordinal);
+        if (start < 0)
             return BoneType.None;
-        return (name.Contains(Hair), name.Contains(Skirt), name.Contains(Sleeve)) switch
+        // The others start with it too.
+        ReadOnlySpan<char> rest = name.AsSpan(start);
+        return (rest.Contains(Hair, StringComparison.Ordinal), rest.Contains(Skirt, StringComparison.Ordinal), rest.Contains(Sleeve, StringComparison.Ordinal)) switch
         {
             (true, false, false) => BoneType.Hair,
             (false, true, false) => BoneType.Skirt,

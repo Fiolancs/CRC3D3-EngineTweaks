@@ -38,11 +38,10 @@ internal static class MirrorLights
 
     public static void Prepare()
     {
-        forwardLights = AccessTools.Field(typeof(UniversalRenderer), "m_ForwardLights") ?? throw new MissingFieldException("m_ForwardLights");
-        FieldInfo Field(string name) => AccessTools.Field(forwardLights.FieldType, name) ?? throw new MissingFieldException("ForwardLights", name);
+        forwardLights = Require.Field(typeof(UniversalRenderer), "m_ForwardLights");
         for (int i = 0; i < vectors.Length; i++)
-            vectors[i] = Field(vectorFields[i]);
-        layerMasks = Field("m_AdditionalLightsLayerMasks");
+            vectors[i] = Require.Field(forwardLights.FieldType, vectorFields[i]);
+        layerMasks = Require.Field(forwardLights.FieldType, "m_AdditionalLightsLayerMasks");
         validLayers = AccessTools.MethodDelegate<Func<uint, uint>>(Require.Method(
             typeof(ForwardLights).Assembly.GetType("UnityEngine.Rendering.Universal.RenderingLayerUtils", throwOnError: true), "ToValidRenderingLayers"));
     }

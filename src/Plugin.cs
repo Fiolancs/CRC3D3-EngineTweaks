@@ -18,7 +18,7 @@ public class Plugin : BaseUnityPlugin
         settings.Apply();
         Config.SettingChanged += (_, _) => settings.Apply();
 
-        Hotkey.Configure(settings, Logger);
+        Hotkey.Configure(settings);
         Mods.Configure(settings, Info.Metadata.GUID, Path.GetDirectoryName(Info.Location), Logger);
         Mods.Update();
         // From rendering, when the engine is fully up.

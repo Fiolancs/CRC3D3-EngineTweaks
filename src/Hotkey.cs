@@ -1,7 +1,6 @@
 using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
-using BepInEx.Logging;
 using CRC3D3_EngineTweaks.Common;
 using CRC3D3_EngineTweaks.Profiling;
 using UnityEngine;
@@ -13,7 +12,6 @@ internal sealed class Hotkey : MonoBehaviour
 {
     private static Hotkey instance;
     private static Settings settings;
-    private static ManualLogSource log;
 
     private Toast toast;
     private ConfigWindow window;
@@ -22,11 +20,7 @@ internal sealed class Hotkey : MonoBehaviour
     private float longestFrame;
     private bool wasOn = Mods.On;
 
-    public static void Configure(Settings newSettings, ManualLogSource logger)
-    {
-        settings = newSettings;
-        log = logger;
-    }
+    public static void Configure(Settings newSettings) => settings = newSettings;
 
     // Called from rendering, when the engine is fully up. Cheap once the object exists.
     public static void EnsureExists()
@@ -38,7 +32,7 @@ internal sealed class Hotkey : MonoBehaviour
         instance.toast = owner.AddComponent<Toast>();
         instance.window = ConfigWindow.Create(owner, settings);
         instance.lastLog = Time.unscaledTime;
-        log.LogInfo($"Hotkeys: settings window: {settings.WindowKey.Value}, all modifications off / on: {settings.KillKey.Value}");
+        Feature.Log.LogInfo($"Hotkeys: settings window: {settings.WindowKey.Value}, all modifications off / on: {settings.KillKey.Value}");
     }
 
     private void Update()
@@ -53,7 +47,7 @@ internal sealed class Hotkey : MonoBehaviour
         {
             wasOn = Mods.On;
             string message = $"All modifications: {(Mods.On ? "on" : "off, stock game")}";
-            log.LogInfo(message);
+            Feature.Log.LogInfo(message);
             toast.Show(message);
         }
         // Here and not when a setting changes, because no frame is being rendered now.
@@ -88,7 +82,7 @@ internal sealed class Hotkey : MonoBehaviour
     }
 
     private void LogStats(float elapsed) =>
-        log.LogInfo($"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms){(Mods.On ? $" | {Mods.Describe()}" : ", all modifications off")}");
+        Feature.Log.LogInfo($"{framesSinceLog / elapsed:0.0} fps (longest frame {longestFrame * 1000:0} ms){(Mods.On ? $" | {Mods.Describe(framesSinceLog)}" : ", all modifications off")}");
 
     // Not KeyboardShortcut.IsDown: it ignores the shortcut while any other key, such as WASD, is held.
     private static bool IsPressed(KeyboardShortcut key) =>

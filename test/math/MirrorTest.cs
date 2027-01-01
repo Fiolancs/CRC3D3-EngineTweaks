@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using CRC3D3_EngineTweaks.Common;
 using CRC3D3_EngineTweaks.Mirrors;
 using UnityEngine;
 
@@ -37,6 +36,9 @@ static class MirrorTest
     }
     static readonly int[] sides = new int[MirrorMath.MaxPlanes - 1];
     static int notNormal, cutLost, tooManyEdges;
+
+    // The planes face inwards and are normalized. May say yes for a near miss.
+    static bool Touches(Vector4[] planes, Vector3 center, float radius) => Array.TrueForAll(planes, p => Vector3.Dot(p, center) + p.w >= -radius);
 
     static Matrix4x4 Look(Vector3 eye, Vector3 at)
     {
@@ -146,7 +148,7 @@ static class MirrorTest
         (int before, int _) = CloseOrder(false); (int after, int close) = CloseOrder(true);
         Console.WriteLine($"near and far swapped close to a mirror: {after} of {close} (with the game's fixed distance {before})");
         if (after != 0 || before < close / 2) return 1;
-        int sweepMissed = 0, sweepNeeded = 0, edgeCulled = 0, windowLeft = 0, paths = 0, failures = 0, culled = 0, all = 0, areaErrors = 0, areas = 0; double counted = 0, outlined = 0, boxed = 0; int[] byDepth = new int[7];
+        int edgeCulled = 0, windowLeft = 0, paths = 0, failures = 0, culled = 0, all = 0, areaErrors = 0, areas = 0; double counted = 0, outlined = 0, boxed = 0; int[] byDepth = new int[7];
         for (int scene = 0; scene < 20000; scene++)
         {
             Vector3 eye = V(3);
@@ -217,27 +219,22 @@ static class MirrorTest
                     paths++; byDepth[i + 1]++;
                               // The game draws nothing beyond this depth.
                     if (-(views[i].View * new Vector4(point.x, point.y, point.z, 1)).z > Limit) continue;
-                    // A sphere that passes the point on its way along a light.
-                    Vector3 sweep = V(30); Vector3 from = point - sweep * R(0, 1);
-                    if (length > near && !ViewMath.Intersects(PlanesOf(views[i]), from, 2e-3f, sweep)) sweepMissed++;
-                    if (length > near && !ViewMath.Intersects(PlanesOf(views[i]), from, 2e-3f)) sweepNeeded++;
-                    if (length > near && !ViewMath.Intersects(PlanesOf(views[i], .06f), point, 2e-3f)) cutLost++;
+                    if (length > near && !Touches(PlanesOf(views[i], .06f), point, 2e-3f)) cutLost++;
                     if (views[i].Outline.Length > MirrorMath.MaxPlanes - 2) tooManyEdges++;
-                    if (length > near && !ViewMath.Intersects(PlanesOf(views[i]), point, 2e-3f)) failures++;
+                    if (length > near && !Touches(PlanesOf(views[i]), point, 2e-3f)) failures++;
                 }
             }
             // How much the window saves compared to the uncropped reflected frustum.
             MirrorView last = views[depth - 1]; MirrorView full = last; full.Window = MirrorView.FullWindow;
             full.Outline = null; MirrorView noOutline = last; noOutline.Outline = null;
             Vector4[] window2 = PlanesOf(noOutline), tight = PlanesOf(last), loose = PlanesOf(full);
-            for (int k = 0; k < 20; k++) { Vector3 c = V(20); if (!ViewMath.Intersects(loose, c, .3f)) continue; all++; if (!ViewMath.Intersects(tight, c, .3f)) culled++; if (ViewMath.Intersects(window2, c, .3f)) { windowLeft++; if (!ViewMath.Intersects(tight, c, .3f)) edgeCulled++; } }
+            for (int k = 0; k < 20; k++) { Vector3 c = V(20); if (!Touches(loose, c, .3f)) continue; all++; if (!Touches(tight, c, .3f)) culled++; if (Touches(window2, c, .3f)) { windowLeft++; if (!Touches(tight, c, .3f)) edgeCulled++; } }
         }
         Console.WriteLine($"{paths} points seen through mirrors (by depth: {string.Join(", ", byDepth[1..])}), wrongly culled: {failures}");
         Console.WriteLine($"area compared with counted pixels: {areas} mirrors, off by more than chance: {areaErrors}. Mirrors in mirrors: outline {100 * (outlined / counted - 1):+0.0;-0.0}%, rectangle {100 * (boxed / counted - 1):+0.0;-0.0}%");
         Console.WriteLine($"window and outline remove {100.0 * culled / Math.Max(1, all):0}% of what is in the uncropped reflected view");
         Console.WriteLine($"of what the rectangle leaves, the outline removes another {100.0 * edgeCulled / Math.Max(1, windowLeft):0}%");
-        Console.WriteLine($"swept spheres missed: {sweepMissed} (without the sweep {sweepNeeded})");
         Console.WriteLine($"culling volumes by number of sides: {string.Join(", ", sides)}; points with too many edges to fit: {tooManyEdges}; planes that are not normalized: {notNormal}; lost with sides that are too tight on purpose: {cutLost}");
-        return failures + areaErrors + sweepMissed + notNormal == 0 && cutLost > 1000 && sweepNeeded > 1000 && paths > 1000 ? 0 : 1;
+        return failures + areaErrors + notNormal == 0 && cutLost > 1000 && paths > 1000 ? 0 : 1;
     }
 }

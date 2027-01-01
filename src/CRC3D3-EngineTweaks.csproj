@@ -8,7 +8,6 @@
     <!-- The game's assemblies name newer framework versions than netstandard2.1. The game supplies its own. -->
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
     <LangVersion>latest</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>CRC3D3_EngineTweaks</RootNamespace>
     <RestoreAdditionalProjectSources>
       https://api.nuget.org/v3/index.json;

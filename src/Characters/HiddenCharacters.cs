@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using CRC3D3_EngineTweaks.Common;
 using HarmonyLib;
-using kk.ik;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -39,12 +38,12 @@ internal static class HiddenCharacters
     public static void Install(Feature owner)
     {
         self = owner;
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(NPCOcclusionTargetRunner), "LateUpdate"), postfix: new HarmonyMethod(typeof(HiddenCharacters), nameof(AfterVisibilityCheck)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(TBody), nameof(TBody.MoveHeadAndEye)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeLook)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeIK)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(TBody), nameof(TBody.DoAutoTwist)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeTwist)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastReset)));
-        owner.Harmony.Patch(AccessTools.DeclaredMethod(typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastPhysics)));
+        owner.Harmony.Patch(Require.Method(typeof(NPCOcclusionTargetRunner), "LateUpdate"), postfix: new HarmonyMethod(typeof(HiddenCharacters), nameof(AfterVisibilityCheck)));
+        owner.Harmony.Patch(Require.Method(typeof(TBody), nameof(TBody.MoveHeadAndEye)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeLook)));
+        owner.Harmony.Patch(Require.Method(typeof(FullBodyIKMgr), nameof(FullBodyIKMgr.IKUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeIK)));
+        owner.Harmony.Patch(Require.Method(typeof(TBody), nameof(TBody.DoAutoTwist)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeTwist)));
+        owner.Harmony.Patch(Require.Method(typeof(DynamicMuneBone), nameof(DynamicMuneBone.EditApply)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastReset)));
+        owner.Harmony.Patch(Require.Method(typeof(DynamicMuneBone), nameof(DynamicMuneBone.DynamicUpdate)), prefix: new HarmonyMethod(typeof(HiddenCharacters), nameof(BeforeBreastPhysics)));
         RenderPipelineManager.beginContextRendering += CountUnposed;
     }
 

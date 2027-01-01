@@ -14,7 +14,7 @@ internal static class FrameRate
 
     public static void Install(Feature owner)
     {
-        owner.Harmony.Patch(AccessTools.PropertySetter(typeof(ApplicationConfigManager.System), nameof(ApplicationConfigManager.System.targetFrameRate)),
+        owner.Harmony.Patch(Require.Property(typeof(ApplicationConfigManager.System), nameof(ApplicationConfigManager.System.targetFrameRate)).SetMethod,
             postfix: new HarmonyMethod(typeof(FrameRate), nameof(LiftLimit)));
         LiftLimit();
     }
