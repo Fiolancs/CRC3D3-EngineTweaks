@@ -1,0 +1,14 @@
+*
+!*/
+!.gitignore
+
+!Assets/
+!Assets/**/*.Shader
+Assets/Editor/
+
+!AssetBundles/
+!AssetBundles/**
+AssetBundles/AssetBundles
+
+*.manifest
+*.meta

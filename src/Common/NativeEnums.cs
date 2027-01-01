@@ -6,10 +6,12 @@ namespace CRC3D3_EngineTweaks.Common
 {
 #endif
 
-    // What Unity passes to the DLL. Smaller numbers are the commands to draw.
+    // What Unity passes to the DLL.
     internal enum PluginEvent : int
     {
-        COLLECT_COUNTS = 4096,
+        COLLECT_COUNTS,
+        BEGIN_COUNT,    // with the index from CounterPrepare
+        END_COUNT,
         BEGIN_MIRRORS_TIME,
         END_MIRRORS_TIME,
         BEGIN_MAIN_CAMERA_TIME,
@@ -17,16 +19,6 @@ namespace CRC3D3_EngineTweaks.Common
     };
 
     internal enum GpuClock : int { MIRRORS_CLOCK, MAIN_CAMERA_CLOCK };
-
-    // The first two are for a mirror with its own depth, the others for the view it is in.
-    internal enum Step : int
-    {
-        ENTER,          // prepares the visible part of a mirror for its reflection
-        RESTORE,        // finishes the reflection and closes the mirror
-        DEPTH_PREPASS,  // puts the surfaces of all mirrors in the depth buffer
-        COUNT,          // only counts the visible pixels
-        STEP_COUNT
-    };
 
 #if __LINE__
 #undef internal

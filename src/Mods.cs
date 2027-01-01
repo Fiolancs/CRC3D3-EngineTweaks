@@ -79,6 +79,7 @@ internal static class Mods
         Cameras.Install(owner.Harmony);
         HiddenRenderers.Install();
         Native.Open(folder);
+        MirrorShader.Load(folder);
         MirrorViews.Install(owner);
     }
 

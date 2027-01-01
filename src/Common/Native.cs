@@ -7,16 +7,16 @@ using UnityEngine.Rendering;
 
 namespace CRC3D3_EngineTweaks.Common;
 
-/// <summary>The DLL that draws the mirror masks, counts pixels and measures time with Direct3D. See native/.</summary>
+/// <summary>The DLL that counts pixels and measures time with Direct3D. See native/.</summary>
 internal static class Native
 {
     private const string FileName = "CRC3D_Mirrors.dll";
-    private const int Version = 3;
+    private const int Version = 4;
     private static IntPtr library;
     private static CreateFunction create;
     private static bool created;
 
-    /// <summary>For CommandBuffer.IssuePluginEvent, or IssuePluginEventAndData for events that change no state of Direct3D.</summary>
+    /// <summary>For CommandBuffer.IssuePluginEventAndData.</summary>
     public static IntPtr RenderEvent { get; private set; }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

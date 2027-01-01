@@ -221,8 +221,6 @@ internal static class MirrorViews
             Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
             if (See(viewer, mirror, renderer, out _, out _) <= 0)
                 continue;
-            if (MirrorMeshes.Of(mirror) < 0)
-                continue;
             Bounds bounds = new(corners[0], Vector3.zero);
             foreach (Vector3 corner in corners)
                 bounds.Encapsulate(corner);
@@ -436,7 +434,7 @@ internal static class MirrorViews
             Renderer renderer = (Renderer)mirrorRenderer.GetValue(mirror);
             if (renderer != null && (mask & (1 << renderer.gameObject.layer)) != 0
                 && (view.MaxDistance <= 0 || NearestDepth(view, renderer.bounds) <= view.MaxDistance)
-                && Find(view, mirror, out Sighting sighting) && MirrorMeshes.Of(mirror) >= 0)
+                && Find(view, mirror, out Sighting sighting))
                 found.Add(sighting);
         }
         return found;
