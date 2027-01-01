@@ -28,7 +28,7 @@
   <!-- Built by native\build.cmd and unity\build.cmd -->
   <ItemGroup>
     <None Include="..\native\bin\CRC3D_Mirrors.dll" Link="CRC3D_Mirrors.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\unity\AssetBundles\stencil_mirrors" Link="stencil_mirrors" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\unity\AssetBundles\unity_shaders" Link="unity_shaders" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

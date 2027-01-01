@@ -19,7 +19,7 @@ internal enum MirrorStep
 /// <summary>Draws the meshes of mirrors with unity/Assets/Mirror.shader.</summary>
 internal static class MirrorShader
 {
-    private const string FileName = "stencil_mirrors";
+    private const string FileName = "unity_shaders";
 
     private static readonly int parentStencilRef = Shader.PropertyToID("_MirrorParentStencilRef");
     private static readonly int parentStencilComp = Shader.PropertyToID("_MirrorParentStencilComp");

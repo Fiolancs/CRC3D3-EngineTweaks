@@ -45,7 +45,7 @@ jobs:
       - name: Pack
         run: |
           New-Item -ItemType Directory EngineTweaks
-          Copy-Item bin/Release/netstandard2.1/CRC3D3_EngineTweaks.dll, bin/Release/netstandard2.1/CRC3D_Mirrors.dll, LICENSE EngineTweaks -ErrorAction Stop
+          Copy-Item bin/Release/netstandard2.1/CRC3D3_EngineTweaks.dll, bin/Release/netstandard2.1/CRC3D_Mirrors.dll, bin/Release/netstandard2.1/unity_shaders, LICENSE EngineTweaks -ErrorAction Stop
           Compress-Archive EngineTweaks "CRC3D3-EngineTweaks-$env:TAG.zip"
 
       - name: Release
